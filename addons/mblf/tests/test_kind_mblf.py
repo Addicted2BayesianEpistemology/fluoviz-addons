@@ -47,3 +47,36 @@ def test_new_samples_are_read_from_the_metadata_and_the_missing_value_is_predict
     from fluoviz_addon_mblf.kinds.mblf_kind import judge
     status, reasons, flag, lim = judge(m, ev, {"limit": "99"})
     assert status[2] == "outside" and status[0] == "ok"
+
+
+def _saved(m, validation):
+    from fluoviz_addon_mblf.kinds.freeze import KIT, pack_frozen
+    from fluoviz_addon_mblf.kinds import mblf_kind as K
+    from fluoviz_addon_common.freeze import saved_from_frozen
+    frozen = pack_frozen(m.to_tree(), validation, m)
+    return K.MblfApplier(saved_from_frozen(KIT, frozen, "t", version="test"))
+
+
+@pytest.mark.parametrize("level,word", [("bad", "did NOT converge"), ("warn", "converged with warnings"), ("ok", "converged")])
+def test_d22_the_saved_model_keeps_the_convergence_verdict(values_model, level, word):
+    m, f = values_model
+    items = ["The chains disagree (largest R-hat 1.250, should be at most 1.01).", "12 divergent transition(s)."] if level != "ok" else []
+    a = _saved(m, {"n_samples": 40, "K": 1, "estimation": "bayes", "convergence": {"level": level, "text": "x", "items": items, "max_rhat": 1.25 if level != "ok" else 1.004}})
+    d = a.describe()
+    text = str(d)
+    assert word in text and ("R-hat 1.250" in text if level != "ok" else "R-hat 1.004" in text)
+    if level == "bad":
+        assert "do not interpret" in text and "12 divergent" in text
+    if level == "ok":
+        assert "do not interpret" not in text and "with warnings" not in text
+
+
+def test_d22_an_older_saved_model_says_the_verdict_was_not_kept(values_model):
+    m, f = values_model
+    assert "did not keep the convergence verdict" in str(_saved(m, {"n_samples": 40, "K": 1, "estimation": "bayes"}).describe())
+
+
+def test_d20_d21_help_and_overview():
+    root = __import__("pathlib").Path(__file__).resolve().parents[1] / "web"
+    assert "the shares of the modes and the total shared variation do not depend on it" in (root / "help/pages.js").read_text()
+    assert 'v-for="(it, i) in verdict.items"' in (root / "components/MblfResults.js").read_text()

@@ -66,7 +66,7 @@ const MblfOverview = {
   },
   template: `
   <div class="col gap-12" data-mblf-overview>
-    <MblfVerdict :level="verdict.level === 'ok' ? 'good' : verdict.level === 'warn' ? 'warning' : 'critical'" title="Convergence.">{{ verdict.text }} <span v-if="verdict.items.length">{{ verdict.items[0] }}</span></MblfVerdict>
+    <MblfVerdict :level="verdict.level === 'ok' ? 'good' : verdict.level === 'warn' ? 'warning' : 'critical'" title="Convergence.">{{ verdict.text }} <span v-if="verdict.items.length === 1">{{ verdict.items[0] }}</span><ul v-else-if="verdict.items.length" class="fp-verdict-items" data-mblf-verdict-items><li v-for="(it, i) in verdict.items" :key="i">{{ it }}</li></ul></MblfVerdict>
     <div class="fp-stats">
       <MblfStat label="Samples" :value="nTxt(p.data.n)" :sub="nTxt(p.data.complete) + ' with every mode'"/>
       <MblfStat label="Posterior draws" :value="p.estimation === 'bayes' ? nTxt(p.n_draws) : 'one point'" :sub="p.estimation === 'bayes' ? p.chains + ' chains' : 'maximum likelihood'"/>

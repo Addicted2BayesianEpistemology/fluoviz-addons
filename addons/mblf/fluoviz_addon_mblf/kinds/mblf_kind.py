@@ -135,6 +135,10 @@ class MblfApplier(Applier):
         v = self.saved.meta.get("validation") or {}
         training = {"Samples": int(v.get("n_samples", len(m.ids))), "Modes": D.join_words([x.label for x in m.modes]), "Largest number of factors": m.K,
                     "Estimation": "Bayesian posterior (MCMC)" if m.draws.estimation == "bayes" else "maximum likelihood", "Posterior draws used for new samples": int(m.idx.size)}
+        conv = v.get("convergence") or {}
+        if conv.get("level"):
+            training["Convergence of the fit"] = ({"ok": "converged", "warn": "converged with warnings", "bad": "did NOT converge"}[conv["level"]]
+                                                  + (f" (largest R-hat {conv['max_rhat']:.3f})" if conv.get("max_rhat") is not None else ""))
         if m.cov is not None:
             training["Covariates"] = D.join_words(m.cov.labels)
         for x in m.modes:
@@ -149,6 +153,12 @@ class MblfApplier(Applier):
         caveats = ["Every new sample is read exactly like the training samples; nothing is estimated again from the new samples.",
                    "The predictions average over the posterior of the training fit (the 'modular' rule of the method): a new sample informs its own scores, not the population parameters.",
                    "Predicted values are only as good as the link the training samples showed: see the page of the result (Prediction tab) for the held-out coverage of the intervals."]
+        if conv.get("level") in ("warn", "bad"):                  # review D22: the verdict of the fit travels with the saved model
+            head = ("The fit of this model did NOT converge: do not interpret what it predicts for new samples; fit it again and save the new fit."
+                    if conv["level"] == "bad" else "The fit of this model converged with warnings: its bands are less precise than they look.")
+            caveats.insert(0, " ".join([head] + [str(x) for x in conv.get("items") or []]))
+        elif not conv:
+            caveats.append("This model was saved by an older version that did not keep the convergence verdict of the fit: check it on the page of the result.")
         lims = [D.limit_entry(f"How typical, {lev} % limit (all modes measured)", (m.reference.get("surprise") or {}).get(m.pattern_key([True] * len(m.modes)), {}).get("q01" if lev == "99" else "q05"),
                               "The log predictive density per value below which a sample is reported as unusual.") for lev in ("99",)]
         return D.describe_block(self.saved, inputs, training, lims, caveats)

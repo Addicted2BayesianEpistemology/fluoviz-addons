@@ -54,6 +54,15 @@ def check_consistency(p, model: MblfModel, reference: dict) -> str | None:
     return None
 
 
+def convergence_facts(payload: dict) -> dict:
+    """The convergence verdict of the fit, kept in the saved model (review D22): level (ok | warn | bad), its sentence, every item, and the largest R-hat."""
+    diag = payload.get("diagnostics") or {}
+    v = diag.get("verdict") or {}
+    rh = diag.get("max_rhat")
+    return {"level": v.get("level"), "text": v.get("text"), "items": list(v.get("items") or []),
+            "max_rhat": None if rh is None or not np.isfinite(rh) else float(rh)}
+
+
 def run_fit(p, req: Request, progress: Progress, data_dir: Path) -> dict:
     """The body of the job.  Returns ``{"result": ..., "rid": ...}``."""
     t0 = time.time()
@@ -70,7 +79,8 @@ def run_fit(p, req: Request, progress: Progress, data_dir: Path) -> dict:
     note = check_consistency(p, model, reference)
     if note:
         payload["notes"].append(note)
-    payload["frozen"] = pack_frozen(tree, {"n_samples": prepared.N, "elpd_loo": payload["loo"]["elpd"], "K": f.K, "estimation": req.cfg.estimation}, model)
+    payload["frozen"] = pack_frozen(tree, {"n_samples": prepared.N, "elpd_loo": payload["loo"]["elpd"], "K": f.K, "estimation": req.cfg.estimation,
+                                              "convergence": convergence_facts(payload)}, model)
     if p.signature() != sig0:
         raise ValueError("The data or the corrections changed while the model was fitted, so it was not saved (it would describe data that no longer exist). Fit it again.")
     title = req.title or title_for(req, prepared)

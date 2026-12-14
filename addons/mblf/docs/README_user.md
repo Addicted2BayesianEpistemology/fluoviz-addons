@@ -35,7 +35,7 @@ move together.
 **Reading the results.** Values of very different size (a total fluorescence next to a pH) are drawn in standard deviations of each value, or each in its own units on its own
 panel.  With a category among the covariates (site, season), every category, the reference included, can be chosen, and **Compared with** shows the difference between ANY two categories, and the tab **Categories** shows each category as a
 sample: **The category alone** (the other covariates at the average of all the samples: the pattern of the category itself) or **Its typical member** (the other covariates as
-they are in that category), with the expected EEM or spectrum and what a new member would look like.  A prediction of a sample that has the target also shows **What the
+they are in that category), with the expected EEM or spectrum and what a new member would look like.  An effect is the shift associated with the covariate in these samples, with the others held at their average; it is not a cause, and an average combination may not occur in practice.  A prediction of a sample that has the target also shows **What the
 prediction missed**: the measured minus the predicted, also in predictive standard deviations.
 
 **A functional PCA you fitted, tensor bases, one fluorophore?** In step 3 the basis can also come from **A functional PCA you fitted** on the Functional PCA page: the

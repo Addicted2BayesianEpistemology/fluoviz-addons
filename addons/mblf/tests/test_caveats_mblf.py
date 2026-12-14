@@ -1,4 +1,4 @@
-"""Review warnings of the multimodal latent factor add-on (H7, H8, M14, M39): what the variables, the CSV files, the saved model and the page say about what a fit
+"""Review warnings of the multimodal latent factor add-on (H7, H8, M14, M39, L08, L09): what the variables, the CSV files, the saved model and the page say about what a fit
 cannot tell.  Pure Python: no Stan engine (the payload of a fit is built by hand)."""
 import base64
 import pathlib
@@ -104,8 +104,20 @@ def test_the_registry_knows_the_identifiers():
         assert reg[cid].anchor == anchor
 
 
-# ----------------------------------------------------------------------------- M14 on the page
+# ----------------------------------------------------------------------------- M14, L08, L09 on the page and in the files
 def test_m14_the_trilinear_card_does_not_say_one_fluorophore():
     js = (WEB / "components/MblfResults.js").read_text()
     assert "two peaks 20 nm apart: 0.97; same excitation: 1.00" in js and "data-mblf-trilinear-caveat" in js
     assert "the factor behaves like one fluorophore" not in js and "where a sum of fluorophores is not a sum" in js
+
+
+def test_l08_effects_are_not_causes():
+    js = (WEB / "components/MblfResults.js").read_text()
+    assert js.count("{{ EFFECTS }}") == 2 and "it is not a cause" in js
+    assert "it is not a cause" in (WEB.parent / "docs/README_user.md").read_text()
+
+
+def test_l09_what_tells_what_is_in_sample():
+    rows = CV.export_notes(payload(K=2), "matrix")
+    assert rows[0]["text"] == CV.R2_IN_SAMPLE and "R2_latent_mean" in rows[0]["subject"]
+    assert ':caveats="r2Caveats"' in (WEB / "components/MblfResults.js").read_text()

@@ -1,4 +1,4 @@
-"""What the outputs of a fit cannot say (review warnings H7, H8, M39), computed from the payload of the result so that old results get them too.
+"""What the outputs of a fit cannot say (review warnings H7, H8, M39, L09), computed from the payload of the result so that old results get them too.
 
 The identifiers are those of FluoViz's registry (``fluoviz.core.caveats``): ``rotation-convention``, ``in-sample``, ``failed-checks``.  A caveat travels as ``{"id", "text"}`` in
 ``var_info[name]["caveats"]`` and ``summary["caveats"]``; the notes beside a CSV are rows ``{"subject", "text", "anchor"}``.  An older FluoViz ignores both.  No text cites unpublished
@@ -12,6 +12,7 @@ ROTATION = ("Factor scores and each factor's share follow one convention (Varima
 ML_HELD_OUT = ("This fit is maximum likelihood: the samples were not left out, so these coverages and gains are in-sample and optimistic. Use the full posterior (MCMC) for held-out "
                "checks.")
 ML_DENSITY = ("This fit is maximum likelihood: the samples were not left out, so this log density is in-sample and optimistic. Use the full posterior (MCMC) for held-out checks.")
+R2_IN_SAMPLE = "R squared under the fitted model, not held out; see the held-out comparison for validation."
 
 ANCHOR = {"rotation-convention": "shares", "in-sample": "outliers", "failed-checks": "fit"}
 
@@ -92,7 +93,7 @@ def _row(subject: str, cid: str, text: str) -> dict:
 
 
 def export_notes(pl: dict, what: str) -> list[dict]:
-    """The notes saved beside a CSV of the result (``what``: scores, compare, loadings)."""
+    """The notes saved beside a CSV of the result (``what``: scores, matrix, compare, loadings)."""
     K = int(pl.get("K") or 0)
     conv = convergence_text(pl)
     rows = []
@@ -104,6 +105,10 @@ def export_notes(pl: dict, what: str) -> list[dict]:
             rows.append(_row(", ".join(cols), "rotation-convention", ROTATION))
         if what == "scores" and is_ml(pl):
             rows.append(_row("loo_per_value, pareto_k", "in-sample", ML_DENSITY))
+    elif what == "matrix":
+        rows.append(_row("R2_latent_mean, R2_latent_lower90, R2_latent_upper90, R2_measured_mean", "in-sample", R2_IN_SAMPLE))
+        if conv:
+            rows.append(_row("", "failed-checks", conv))
     elif what == "compare":
         if is_ml(pl):
             rows.append(_row("", "in-sample", ML_HELD_OUT))

@@ -17,6 +17,8 @@ import { MblfStat, MblfVerdict, MblfSection, MblfModeView, MblfInterval, MblfBud
 export const ROTATION = "Factor scores and each factor's share follow one convention (Varimax rotation, order by strength, sign of the largest loading); another convention gives other numbers for the same fit. Predictions, total shared variation and covariate effects do not depend on it.";
 export const ML_HELD_OUT = 'This fit is maximum likelihood: the samples were not left out, so these coverages and gains are in-sample and optimistic. Use the full posterior (MCMC) for held-out checks.';
 export const ML_DENSITY = 'This fit is maximum likelihood: the samples were not left out, so this log density is in-sample and optimistic. Use the full posterior (MCMC) for held-out checks.';
+export const R2_IN_SAMPLE = 'R squared under the fitted model, not held out; see the held-out comparison for validation.';
+export const EFFECTS = 'An effect is the shift associated with the covariate in these samples, with the others held at their average; it is not a cause, and an average combination may not occur in practice.';
 export const TRILINEAR = 'A high index says the image is close to one emission profile times one excitation profile. Two overlapping fluorophores, or two with the same excitation spectrum, also score high (two peaks 20 nm apart: 0.97; same excitation: 1.00), so it does not show that a component is one compound.';
 export const TRILINEAR_LOG = 'This EEM is modelled on the log scale, where a sum of fluorophores is not a sum: the share says even less about one compound here.';
 export const helpHref = (anchor) => `#/help?tab=limits&topic=${anchor}`;
@@ -185,7 +187,8 @@ const MblfTells = {
     const onPick = (e) => { if (e && e.ex !== undefined) { V.value.corrX = e.ex; V.value.corrY = e.em; } };
     const modeOptions = computed(() => p.value.modes.map((m) => ({ value: m.name, label: MODE_NICE[m.name] || m.name })));
     const setA = (v) => { V.value.corrA = v; V.value.corrX = null; V.value.corrY = null; };
-    return { p, V, targets, target, rows, combo, detail, mode, histTraces, histLayout, pick, sourceWords, pct, ivlPct, corrA, corrB, modeA, corr, corrSummary, meanA, maskA, onPick, modeOptions, setA, modeOf: (n) => modeOf(fp.mb.res, n), modeLabel };
+    const r2Caveats = [{ id: 'in-sample', text: R2_IN_SAMPLE, anchor: 'outliers', level: 'warning' }];       // review L09
+    return { r2Caveats, p, V, targets, target, rows, combo, detail, mode, histTraces, histLayout, pick, sourceWords, pct, ivlPct, corrA, corrB, modeA, corr, corrSummary, meanA, maskA, onPick, modeOptions, setA, modeOf: (n) => modeOf(fp.mb.res, n), modeLabel };
   },
   template: `
   <div class="col gap-12" data-mblf-tells>
@@ -199,7 +202,7 @@ const MblfTells = {
     <template v-if="combo && combo.key !== 'nothing'">
       <h3 class="fp-h3">{{ modeLabel(mode) }} from {{ sourceWords(combo.sources, combo.covariates) }}: {{ ivlPct(combo.latent) }}</h3>
       <div class="fp-two">
-        <ChartCard title="Posterior of the predicted share" help="Every posterior draw gives one value of R² for the whole mode: their histogram is the uncertainty about how predictable this mode is." :data="histTraces" flat><PlotlyChart :data="histTraces" :layout="histLayout" :height="230"/></ChartCard>
+        <ChartCard title="Posterior of the predicted share" help="Every posterior draw gives one value of R² for the whole mode: their histogram is the uncertainty about how predictable this mode is." :data="histTraces" :caveats="r2Caveats" flat><PlotlyChart :data="histTraces" :layout="histLayout" :height="230"/></ChartCard>
         <div>
           <p class="muted small" v-if="detail && detail.busy">Computing the predictable fraction point by point …</p>
           <Callout kind="critical" v-if="detail && detail.error">{{ detail.error }}</Callout>
@@ -297,13 +300,14 @@ const MblfCovariates = {
       }
       return `The difference of every mode between ${it.name} = ${it.level} and ${it.name} = ${vs.value}${vs.value === it.reference ? ' (the reference)' : ''}, everything else equal.`;
     });
-    return { p, C, which, options, item, others, vs, cmp, shown, words, modeOf: (n) => modeOf(fp.mb.res, n), modeLabel };
+    return { EFFECTS, p, C, which, options, item, others, vs, cmp, shown, words, modeOf: (n) => modeOf(fp.mb.res, n), modeLabel };
   },
   template: `
   <div class="col gap-12" data-mblf-covariates>
     <Callout kind="info" v-if="!C">This model has no covariates. Add metadata as covariates in step 1 to see how they shift the factors, wavelength by wavelength.</Callout>
     <template v-else>
       <p class="fp-note">The covariates shift the factor scores; their effect on a mode is a function, the same for every sample, which does not depend on how the factors are oriented. The bands are credible bands; for an EEM, "P(value > 0)" and "Mean where the sign is sure" show where the effect is credibly positive or negative.</p>
+      <p class="xs muted" data-mblf-effects-caveat>{{ EFFECTS }}</p>
       <table class="table"><thead><tr><th>Mode</th><th>Share of the variation the covariates explain (90 % interval)</th></tr></thead>
         <tbody><tr v-for="s in C.shares" :key="s.mode"><td>{{ modeLabel(modeOf(s.mode)) }}</td><td><MblfInterval :value="s"/></td></tr></tbody></table>
       <div class="row wrap"><Seg v-model="which" :options="options" small data-mblf-cov/></div>
@@ -341,13 +345,14 @@ const MblfCategories = {
     const levelOptions = computed(() => (cur.value ? cur.value.levels.map((l) => ({ value: l, label: l + (l === cur.value.reference ? ' (reference)' : '') })) : []));
     const design = computed(() => (R.value ? R.value.design.filter((d) => !(d.kind === 'level' && d.label.startsWith(cur.value.label + ' = '))) : []));
     const fmtDesign = (d) => (d.kind === 'numeric' ? `${d.label} = ${num(d.value, 3)}` : `${d.label}: ${pct(d.value, 0)}`);
-    return { p, V, keys, cur, level, levelOptions, targets, target, mode, ans, R, design, fmtDesign, HOWS, modeLabel, MODE_NICE };
+    return { EFFECTS, p, V, keys, cur, level, levelOptions, targets, target, mode, ans, R, design, fmtDesign, HOWS, modeLabel, MODE_NICE };
   },
   template: `
   <div class="col gap-12" data-mblf-categories>
     <Callout kind="info" v-if="!keys.length">This model has no covariate with categories. Add one (a site, a season, a treatment) in step 1 to see what each category looks like.</Callout>
     <template v-else>
       <p class="fp-note">Every category of a covariate as a sample of its own. <b>The category alone</b>: its indicator is 1, the other categories 0, and every other covariate is at the average of all the training samples — the pattern of the category itself, like an eigenface. <b>Its typical member</b>: the covariates take their average over the training samples of that category, so the other covariates come along as they really are in it. For each, the expected function (only the uncertainty about the population) and what a new member would look like (it also varies in its factors and its own part).</p>
+      <p class="xs muted" data-mblf-categories-caveat>{{ EFFECTS }}</p>
       <div class="mblf-pred-controls">
         <Field label="Covariate" v-if="keys.length > 1"><select class="select sm" :value="cur.key" @change="V.catKey = $event.target.value; V.catLevel = null" data-mblf-cat-key><option v-for="k in keys" :key="k.key" :value="k.key">{{ k.label }}</option></select></Field>
         <Field label="Category"><Seg :model-value="level" :options="levelOptions" small @update:modelValue="(v) => { V.catLevel = v; }" data-mblf-cat-level/></Field>

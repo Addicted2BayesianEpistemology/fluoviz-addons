@@ -40,6 +40,10 @@ The Install button always reads `https://github.com/<owner>/fluoviz-addons/relea
 
 | add-ons release | for FluoViz | versions |
 |---|---|---|
+| v1.5.0 | 1.3.2 or newer | common 1.0.3, autoencoders 1.2.1, som 1.1.1, mblf 1.2.1 (warnings on what the results can and cannot tell you, with links to FluoViz's help page; notes beside the CSV files; MBLF fixes D20–D22 — all need FluoViz 1.3.2's caveats and CSV notes) |
+| v1.5.0 (kept from v1.4.0) | 1.3.0–1.3.1 | common 1.0.2, autoencoders 1.2.0, som 1.1.0, mblf 1.2.0 |
+| v1.5.0 (kept from v1.3.0) | 1.2.x | common 1.0.1, autoencoders 1.1.2, som 1.0.2, mblf 1.1.0 |
+| v1.5.0 (kept from v1.1.0) | 1.1.x | common 1.0.0, autoencoders 1.1.0, som 1.0.0 |
 | v1.4.0 | 1.3.0 or newer | common 1.0.2, autoencoders 1.2.0, som 1.1.0, mblf 1.2.0 (tensor-product bases and the trilinear share — all need FluoViz 1.3.0's `fluoviz.analysis.fpca.trilinear`; mblf: a basis from a fitted functional PCA, centring and scaling of values and covariates, every category selectable) |
 | v1.4.0 (kept from v1.3.0) | 1.2.x | common 1.0.1, autoencoders 1.1.2, som 1.0.2, mblf 1.1.0 |
 | v1.4.0 (kept from v1.1.0) | 1.1.x | common 1.0.0, autoencoders 1.1.0, som 1.0.0 |

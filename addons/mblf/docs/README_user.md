@@ -51,6 +51,6 @@ contain about as many measured values as they claim (50 / 80 / 95 %).
 
 The Help tab *Multimodal latent factors* explains every step in detail.
 
-**Versions.** Multimodal latent factors 1.2.0 (1.2.0: how every value and covariate is centred and scaled; every category, the reference included, can be chosen and compared;
+**Versions.** Multimodal latent factors 1.2.1 (1.2.1: warnings on what the results can and cannot tell you, notes beside the CSV files, needs FluoViz 1.3.2; FluoViz 1.3.0–1.3.1 is offered 1.2.0. 1.2.0: how every value and covariate is centred and scaled; every category, the reference included, can be chosen and compared;
 a basis from a functional PCA you fitted; tensor-product bases; the trilinear share of every factor's EEM loading. 1.1.0: a basis from a functional PCA of your samples; more than 150 basis functions on request; log scale, centring and scaling of what the model sees; principal
 components of the values; values drawn per standard deviation; any two categories compared and categories as samples; the residual of a prediction); needs FluoViz 1.2.0 or newer (its searchable pickers that stay open while you add values and covariates).

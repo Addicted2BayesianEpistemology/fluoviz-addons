@@ -58,4 +58,4 @@ An autoencoder is far more flexible than a few dozen EEMs can support. Look at t
 With FluoViz 1.3 the Gaussian-process basis can be a tensor product of one-dimensional bases (every building block an emission profile times an excitation profile, as in
 PARAFAC), and the sensitivity of the output to each code says how close its effect is to ONE emission profile times ONE excitation profile (its trilinear share); two overlapping fluorophores also score high, so a high share does not show that a code moves one compound.
 
-Version 1.2.0. Needs FluoViz 1.3.0 or newer; on FluoViz 1.2 the Install button offers version 1.1.2, on 1.1 version 1.1.0.
+Version 1.2.1 (warnings on what the results can and cannot tell you, notes beside the CSV files). Needs FluoViz 1.3.2 or newer; on FluoViz 1.3.0–1.3.1 the Install button offers version 1.2.0, on 1.2 version 1.1.2, on 1.1 version 1.1.0.

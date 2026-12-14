@@ -18,10 +18,11 @@ spec = importlib.util.spec_from_file_location("build_addon", REPO / "scripts" / 
 build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
 IDS = ("autoencoders", "common", "mblf", "som")
-# what earlier releases offered: v1.1.0 for FluoViz >= 1.1.0, v1.3.0 for FluoViz >= 1.2.0 (each release keeps the entries of the one before)
+# what earlier releases offered: v1.1.0 for FluoViz >= 1.1.0, v1.3.0 for FluoViz >= 1.2.0, v1.4.0 for FluoViz >= 1.3.0 (each release keeps the entries of the one before)
 GENERATIONS = [({"autoencoders": "1.1.0", "common": "1.0.0", "som": "1.0.0"}, ">=1.1.0,<2"),
-               ({"autoencoders": "1.1.2", "common": "1.0.1", "som": "1.0.2", "mblf": "1.1.0"}, ">=1.2.0,<2")]
-NOW = ">=1.3.0,<2"                                                              # what the add-ons (and the shared add-on) ask for today
+               ({"autoencoders": "1.1.2", "common": "1.0.1", "som": "1.0.2", "mblf": "1.1.0"}, ">=1.2.0,<2"),
+               ({"autoencoders": "1.2.0", "common": "1.0.2", "som": "1.1.0", "mblf": "1.2.0"}, ">=1.3.0,<2")]
+NOW = ">=1.3.2,<2"                                                              # what the add-ons (and the shared add-on) ask for today
 
 
 def _release(tmp: Path, versions: dict, needs: str, keep: Path | None, name: str) -> Path:
@@ -66,7 +67,9 @@ def test_the_new_list_keeps_the_old_versions_with_their_zips(release):
 
 @pytest.mark.parametrize("fluoviz, want", [("1.1.0", {"autoencoders": "1.1.0", "common": "1.0.0", "som": "1.0.0"}),
                                           ("1.2.0", {"autoencoders": "1.1.2", "common": "1.0.1", "som": "1.0.2", "mblf": "1.1.0"}),
-                                          ("1.3.0", {"autoencoders": "1.2.0", "common": "1.0.2", "som": "1.1.0", "mblf": "1.2.0"})])
+                                          ("1.3.0", {"autoencoders": "1.2.0", "common": "1.0.2", "som": "1.1.0", "mblf": "1.2.0"}),
+                                          ("1.3.1", {"autoencoders": "1.2.0", "common": "1.0.2", "som": "1.1.0", "mblf": "1.2.0"}),
+                                          ("1.3.2", {"autoencoders": "1.2.1", "common": "1.0.3", "som": "1.1.1", "mblf": "1.2.1"})])
 def test_each_fluoviz_is_offered_the_newest_version_it_can_run(release, fluoviz, want):
     idx = parse_index(json.loads((release / "index.json").read_text(encoding="utf-8")), None)
     offered = {e.id: e for e in idx.latest(fluoviz)}

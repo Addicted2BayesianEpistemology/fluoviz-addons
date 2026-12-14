@@ -70,7 +70,7 @@ export const SomResults = {
         <SomStat label="Captured on held-out samples" :value="q.heldout_captured !== undefined ? pct(q.heldout_captured, 1) : '–'" :sub="'On the samples it was trained on: ' + pct(q.captured, 1)" help="The share of the variation between samples that the prototypes capture, measured on samples the map was not trained on."/>
         <SomStat label="Units" :value="q.n_units" :sub="q.n_empty + ' without a sample'"/>
         <SomStat label="Against the scatter of the first two components" :value="vsPca ? (vsPca.difference >= 0 ? '+' : '−') + Math.abs(vsPca.difference).toFixed(3) : '–'" :level="vsPca ? (vsPca.level === 'good' ? 'ok' : vsPca.level === 'warn' ? 'bad' : '') : ''" sub="neighbours kept, map minus scatter" help="Trustworthiness and continuity at five neighbours, averaged: how well each picture keeps the neighbours of the samples. Positive: the map keeps them better."/>
-        <SomStat label="Groups" :value="R.clusters.k" :sub="R.p.n_outside + ' sample' + (R.p.n_outside === 1 ? '' : 's') + ' poorly described'"/>
+        <SomStat label="Groups" :value="R.clusters.k" :sub="R.p.n_outside + ' sample' + (R.p.n_outside === 1 ? '' : 's') + ' poorly described'" :help="R.p.limit_caveat || ''" data-som-stat-flagged/>
       </div>
       <SomVerdict :level="vsPca ? vsPca.level : 'info'" v-if="vsPca" data-som-verdict-main>{{ vsPca.verdict }}</SomVerdict>
       <Tabs v-model="A.tab7" :tabs="tabs" data-som-tabs7/>

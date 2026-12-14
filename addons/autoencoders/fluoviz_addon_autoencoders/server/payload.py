@@ -15,6 +15,7 @@ from ..kinds import stats as S
 from ..kinds import tools as T
 from ..kinds.freeze import pack_frozen
 from ..kinds.model import AEModel, Evaluation, model_tree
+from . import caveats as CV
 
 MAX_WORST = 10
 HISTORY_KEYS = ("restart", "fold", "epoch", "train", "val", "rec", "rec_val", "kl", "kl_val", "smooth", "smooth_val", "beta", "sigma2", "lr")
@@ -153,6 +154,10 @@ def assemble(p, req, prepared, res, ids: list, ev: Evaluation, notes: list, seco
         "notes": list(dict.fromkeys(list(prepared.notes))), "warnings": list(dict.fromkeys(warnings)), "versions": dict(res.versions or {}), "n_outside": int(jd.err_out.sum() + (jd.typ_out & ~jd.err_out).sum()),
     }
     payload["versions"]["seed"] = cfg.seed
+    # review M36, M38: what the flags and the codes cannot say travels with the variables and is shown on the page
+    CV.attach(var_info, model.code_names, ref["limits"], str(opt["limit"]), split["mode"])
+    payload["recon"]["limit_caveat"] = CV.limit_text(ref["limits"], str(opt["limit"]), split["mode"])
+    payload["code_caveat"] = CV.CODES
     if lacking is not None:
         payload["recon"]["missing"] = lacking                                   # the share of the domain every sample lacked (the Samples tab shows it)
     # images of the fluorescence, curves of the absorbance

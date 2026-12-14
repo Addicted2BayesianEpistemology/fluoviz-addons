@@ -13,6 +13,9 @@ import { loadGroups, runCluster } from './SomActions.js';
 import { SomGrid } from './SomGrid.js';
 import { groupColour, nTxt, SomVerdict } from './SomCommon.js';
 
+// review M37: groups of units exist whether or not the data have groups
+export const GROUPS = "Groups split the map's prototypes into at least two parts even when the data have no groups; their profiles and z-maps show how they were cut. Agreement with independent metadata (table below) is the evidence that they mean something.";
+
 export const SomGroupsTab = {
   name: 'SomGroupsTab',
   components: { Icon, Field, NumField, Callout, Seg, ChartCard, EEMThumb, SomGrid, SomVerdict },
@@ -52,7 +55,7 @@ export const SomGroupsTab = {
       return (p.variables || []).map((v, j) => ({ name: v, z: (p.cluster_ids || []).map((_, g) => (p.z_vs_overall ? p.z_vs_overall[g][j] : null)) }));
     });
     const assoc = computed(() => (d.value && d.value.associations ? (d.value.associations.variables || []).slice(0, 12) : []));
-    return { A, R, G, cur, mapProps, plane, slot, d, recompute, openCluster, openSeparation, im, imRange, zRange, lut, lutD, profileRows, assoc, groupColour, nTxt, fmt };
+    return { GROUPS, A, R, G, cur, mapProps, plane, slot, d, recompute, openCluster, openSeparation, im, imRange, zRange, lut, lutD, profileRows, assoc, groupColour, nTxt, fmt };
   },
   template: `
   <div class="col gap-12" data-som-groups-tab>
@@ -65,6 +68,7 @@ export const SomGroupsTab = {
     </div>
     <Callout kind="critical" v-if="A.extra.clusterError">{{ A.extra.clusterError }}</Callout></div></div>
     <SomVerdict level="info" v-if="cur" data-som-group-reason>{{ cur.k }} group{{ cur.k === 1 ? '' : 's' }}. {{ cur.reason }}</SomVerdict>
+    <Callout kind="warning" v-if="cur && cur.k >= 2" data-som-groups-caveat>{{ GROUPS }} <a href="#/help?tab=limits&topic=circular">What these plots can tell you</a></Callout>
     <Callout kind="warning" v-for="w in (cur ? cur.warnings : [])" :key="w">{{ w }}</Callout>
     <div class="som-groups-grid" v-if="cur && plane">
       <ChartCard title="Groups on the map" filename="som-groups"><SomGrid :map="mapProps" :plane="plane" :groups="cur.k > 1 ? cur.unitLabels : null" :height="360"/></ChartCard>

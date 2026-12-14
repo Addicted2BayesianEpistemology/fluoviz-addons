@@ -127,9 +127,12 @@ def index_catalogue(frame) -> list:
     has_abs = _curve_block(frame) is not None
     out = []
     if has_eem:
-        out.append({"key": TRILINEAR, "index": TRILINEAR, "suffix": "", "name": "Trilinear share (one fluorophore?)", "group": "Structure of the EEM", "kind": "numeric",
+        out.append({"key": TRILINEAR, "index": TRILINEAR, "suffix": "", "name": "Trilinear share (one emission times one excitation profile?)", "group": "Structure of the EEM",
+                    "kind": "numeric",
                     "description": "How much of the prototype's EEM ONE emission profile times ONE excitation profile holds (the structure PARAFAC assumes for a fluorophore), fitted on "
-                                   "the pixels that exist: near 1, the prototype looks like a single fluorophore (or several with the same proportions everywhere)."})
+                                   "the pixels that exist. A high index says the image is close to one emission profile times one excitation profile. Two overlapping fluorophores, "
+                                   "or two with the same excitation spectrum, also score high (two peaks 20 nm apart: 0.97; same excitation: 1.00), so it does not show that a "
+                                   "component is one compound."})
     for d in list_indices():
         req = set(d.get("requires") or [])
         if any(r.startswith("meta:") for r in req):

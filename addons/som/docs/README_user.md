@@ -34,8 +34,8 @@ Only the **computer that runs FluoViz** can install, update or remove add-ons. A
 | The add-on's files | `runtime/addons/som/<version>/` inside the FluoViz folder |
 | Your maps | in your project, with the other results |
 
-**One fluorophore?** Among the indices of the prototypes (Planes), **Trilinear share (one fluorophore?)** colours every unit by how much of its prototype's EEM ONE emission
-profile times ONE excitation profile holds (the structure PARAFAC assumes for a fluorophore).  With FluoViz 1.3 the Gaussian-process basis of step 3 can also be a tensor
+**One fluorophore?** Among the indices of the prototypes (Planes), **Trilinear share (one emission times one excitation profile?)** colours every unit by how much of its prototype's EEM ONE emission
+profile times ONE excitation profile holds (the structure PARAFAC assumes for a fluorophore); two overlapping fluorophores also score high, so a high share does not show that a prototype is one compound.  With FluoViz 1.3 the Gaussian-process basis of step 3 can also be a tensor
 product of one-dimensional bases.
 
 **Versions.** Self-organising map 1.1.0 (the trilinear share of the prototypes; tensor-product bases); needs FluoViz 1.3.0 or newer. On FluoViz 1.2 the Install button offers

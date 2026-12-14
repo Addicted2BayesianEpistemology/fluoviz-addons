@@ -17,6 +17,8 @@ import { MblfStat, MblfVerdict, MblfSection, MblfModeView, MblfInterval, MblfBud
 export const ROTATION = "Factor scores and each factor's share follow one convention (Varimax rotation, order by strength, sign of the largest loading); another convention gives other numbers for the same fit. Predictions, total shared variation and covariate effects do not depend on it.";
 export const ML_HELD_OUT = 'This fit is maximum likelihood: the samples were not left out, so these coverages and gains are in-sample and optimistic. Use the full posterior (MCMC) for held-out checks.';
 export const ML_DENSITY = 'This fit is maximum likelihood: the samples were not left out, so this log density is in-sample and optimistic. Use the full posterior (MCMC) for held-out checks.';
+export const TRILINEAR = 'A high index says the image is close to one emission profile times one excitation profile. Two overlapping fluorophores, or two with the same excitation spectrum, also score high (two peaks 20 nm apart: 0.97; same excitation: 1.00), so it does not show that a component is one compound.';
+export const TRILINEAR_LOG = 'This EEM is modelled on the log scale, where a sum of fluorophores is not a sum: the share says even less about one compound here.';
 export const helpHref = (anchor) => `#/help?tab=limits&topic=${anchor}`;
 
 export const STALE_WORDS = { raw: 'the raw data', corrections: 'the corrections', masks: 'the scatter removal or excised regions', window: 'the focus window', samples: 'the sample selection', meta: 'the metadata' };
@@ -118,7 +120,8 @@ const MblfFactors = {
       title: `Carries ${ivlPct(f.share)} of the shared variation.` + (rotated.value ? ` * ${ROTATION}` : '') })));
     const fac = computed(() => p.value.factors[Math.min(V.value.factor, p.value.factors.length - 1)]);
     const weak = computed(() => fac.value.share.upper < 0.02);
-    return { p, V, options, fac, weak, rotated, ROTATION, helpHref, modeOf: (n) => modeOf(fp.mb.res, n), modeLabel, ivlPct };
+    const triNote = (m) => TRILINEAR + (modeOf(fp.mb.res, m.mode) && modeOf(fp.mb.res, m.mode).log ? ' ' + TRILINEAR_LOG : '');
+    return { p, V, options, fac, weak, rotated, triNote, ROTATION, helpHref, modeOf: (n) => modeOf(fp.mb.res, n), modeLabel, ivlPct };
   },
   template: `
   <div class="col gap-12" data-mblf-factors>
@@ -131,9 +134,10 @@ const MblfFactors = {
       <MblfModeView v-for="m in fac.modes" :key="m.mode" :mode="modeOf(m.mode)" :summary="m" :title="modeLabel(modeOf(m.mode))" signed :simultaneous="V.simultaneous" :units="modeOf(m.mode).units" :export-name="'factor' + fac.factor + '-' + m.mode"/>
     </div>
     <div class="card flat" v-for="m in fac.modes.filter((x) => x.trilinear)" :key="'tri-' + m.mode" data-mblf-trilinear>
-      <div class="card-head"><h3>Is it one fluorophore? The trilinear share of the EEM loading</h3></div>
+      <div class="card-head"><h3>One emission times one excitation profile? The trilinear share of the EEM loading</h3></div>
       <div class="card-body col gap-8">
-        <p class="small">The best product of ONE emission profile and ONE excitation profile (the structure PARAFAC assumes for a fluorophore), fitted on the pixels that exist, holds <b>{{ ivlPct(m.trilinear) }}</b> of the EEM loading of factor {{ fac.factor }} (posterior mean and 90 % interval over the draws). The model does not impose it: it is checked. Near 100 %: the factor behaves like one fluorophore (or several that always change together); lower: it mixes patterns with different spectra.</p>
+        <p class="small">The best product of ONE emission profile and ONE excitation profile (the structure PARAFAC assumes for a fluorophore), fitted on the pixels that exist, holds <b>{{ ivlPct(m.trilinear) }}</b> of the EEM loading of factor {{ fac.factor }} (posterior mean and 90 % interval over the draws). The model does not impose it: it is checked. Lower: it mixes patterns with different spectra.</p>
+        <p class="xs" :class="modeOf(m.mode).log ? '' : 'muted'" data-mblf-trilinear-caveat>{{ triNote(m) }} <a :href="helpHref('fit')">What these plots can tell you</a></p>
         <div class="fp-two"><MblfProfile :x="m.trilinear.em_axis" :y="m.trilinear.em" title="Emission profile (of the posterior-mean loading)" x-title="Emission wavelength (nm)"/>
           <MblfProfile :x="m.trilinear.ex_axis" :y="m.trilinear.ex" title="Excitation profile" x-title="Excitation wavelength (nm)"/></div>
       </div>

@@ -10,6 +10,7 @@ from ..core.spec import METRIC_WORDS
 from ..kinds import som as KS
 from ..kinds.freeze import pack_frozen
 from ..kinds.model import Evaluation, MapView, SomModel, model_tree
+from . import caveats as CV
 
 
 def evaluation_from_fit(fit, prep) -> Evaluation:
@@ -84,6 +85,9 @@ def assemble(p, req, prepared, fit, grp: dict, ev: Evaluation, model, notes: lis
         payload["columns"] = list(prepared.blocks[0].columns or [])
         payload["map"]["protos_t"] = np.asarray(fit.protos_t, np.float32)
     payload["map"]["proto_dist"] = np.asarray(fit.proto_dist, np.float32)
+    # review M36, M37: what the flags and the groups cannot say travels with the variables and is shown on the page
+    CV.attach(var_info, ref["limits"], str(opt["limit"]), int(grp["k"]))
+    payload["limit_caveat"] = CV.limit_text(ref["limits"], str(opt["limit"]))
     if model is not None:
         funcs = prepared.frame.to_functions(fit.protos_raw)
         mean = prepared.frame.mean_functions()

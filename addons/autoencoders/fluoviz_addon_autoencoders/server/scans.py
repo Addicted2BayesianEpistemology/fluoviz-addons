@@ -149,6 +149,12 @@ def run_scan(p, spec: ScanSpec, progress, history_path) -> dict:
         r = p.results.get(spec.rid)
         if r is not None and not p.stale_parts(r):
             r.payload.setdefault("scans", {})[spec.kind] = out
+            if spec.kind == "stability":                                  # review M38: a stability check that finds the codes not reproducible says so on the codes
+                from . import caveats as CV
+                lim = ((r.payload.get("frozen") or {}).get("reference") or {}).get("limits") or {}
+                CV.attach(r.var_info, list(r.payload.get("code_names") or []), lim, str((r.payload.get("recon") or {}).get("limit_level", "99")),
+                          (r.payload.get("split") or {}).get("mode", "holdout"), r.payload["scans"])
+                r.payload["code_caveat"] = CV.code_text(r.payload["scans"])
             r._saved = False                                              # write the result again when the project is saved
             p.dirty.add("results")
             out["saved_in"] = spec.rid

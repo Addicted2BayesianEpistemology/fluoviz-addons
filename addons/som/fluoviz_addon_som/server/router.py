@@ -25,6 +25,7 @@ from fluoviz.server.encoding import JsonRouter
 from fluoviz.server.helpers import attachment_headers
 
 from . import advice, exports, fitjob, scans, views
+from .caveats import export_notes
 from .methods import REFERENCES, methods_text
 from .request import parse_request
 from .results import RESULT_KIND, get_result, turn_for_browser
@@ -167,4 +168,13 @@ def methods(rid: str):
 def export(rid: str, what: str = "positions"):
     r = get_result(project(), rid)
     data, name, media = exports.export(r, what)
-    return Response(data, media_type=media, headers=attachment_headers(name))
+    return with_notes(data, name, media, export_notes(r.payload, what))
+
+
+def with_notes(data: bytes, name: str, media: str, notes: list) -> Response:
+    """The download with its notes beside it (``<name>_notes.txt``, review warnings); a FluoViz without the notes mechanism gets the file alone."""
+    try:
+        from fluoviz.server.helpers import table_response
+    except ImportError:
+        return Response(data, media_type=media, headers=attachment_headers(name))
+    return table_response(data, name, media, notes or None)

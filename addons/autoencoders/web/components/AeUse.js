@@ -48,8 +48,15 @@ export const AeUse = {
       }
     }
     const isVae = computed(() => !!R.value && R.value.family === 'vae');
+    // review M38: a code has no fixed meaning; stronger when a stability check (kept in the result, or just run) finds the codes not reproducible
+    const CODES = "A code is one coordinate of this network's description; its sign, order and meaning can change when the network is trained again. Distances and neighbours in code space are what carry over.";
+    const stability = computed(() => {
+      const live = A.value.scans && A.value.scans.stability && A.value.scans.stability.rid === rid.value ? A.value.scans.stability.ans : null;
+      const v = String(((live || (R.value && R.value.scansSaved && R.value.scansSaved.stability)) || {}).verdict || '');
+      return /^The codes are (NOT|only partly) reproducible/.test(v) ? v : '';
+    });
     const dl = (what) => exportFile(what);
-    return { A, R, ready, rid, vars, toCluster, toClassify, toPlots, toModels, methods, text, refs, copy, isVae, dl, goStep: ctx.goStep };
+    return { CODES, stability, A, R, ready, rid, vars, toCluster, toClassify, toPlots, toModels, methods, text, refs, copy, isVae, dl, goStep: ctx.goStep };
   },
   template: `
   <FpcaFrame :n="9" no-next>
@@ -67,6 +74,7 @@ export const AeUse = {
           <button type="button" class="btn" data-ae-to-classify @click="toClassify"><Icon name="analysis" size="16"/>Classify with the latent space</button>
           <button type="button" class="btn" data-ae-to-plots @click="toPlots"><Icon name="chart-pie" size="16"/>Plot the codes</button>
         </div>
+        <Callout :kind="stability ? 'warning' : 'info'" data-ae-codes-caveat>{{ CODES }}<template v-if="stability"> {{ stability }}</template> <a href="#/help?tab=limits&topic=shares">What these plots can tell you</a></Callout>
       </AeSection>
       <AeSection title="Keep the network" sentence="A saved model keeps the network (not your data). You can apply it to new samples, in this project or another, and use it as the first link of a classification.">
         <div class="row wrap">

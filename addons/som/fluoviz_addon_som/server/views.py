@@ -366,6 +366,9 @@ def recluster(p, r, body: dict) -> dict:
     var = np.array([f"group {int(k) + 1}" for k in lab[pl["samples"]["unit"]]])
     r.variables["som_cluster"] = var
     r.var_info["som_cluster"] = {"kind": "category", "label": "Map group", "description": "The group of units (second-level clustering of the prototypes) the sample's unit belongs to."}
+    from .caveats import GROUPS_EXPORT
+    if int(grp["k"]) >= 2:                                                   # review M37
+        r.var_info["som_cluster"]["caveats"] = [{"id": "circular-groups", "text": GROUPS_EXPORT}]
     if not is_variables(r):
         model = model_of(r)
         model.unit_cluster = lab

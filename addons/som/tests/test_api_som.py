@@ -245,3 +245,30 @@ def test_variables_mode(world):
     assert j2["status"] == "error" and "cannot be saved" in j2["error"]
     j3 = A.run_job(world, f"{B}/fit", {"input": {"kind": "variables", "keys": ["meta:site"]}})
     assert j3["status"] == "error" and "not a number" in j3["error"]
+
+
+def test_review_caveats_travel_with_the_variables_and_the_files(world):
+    """Review M36, M37, M14: the flags are judged partly in-sample, the groups always split the map, the trilinear plane is not an identification."""
+    import base64
+    from fluoviz_addon_som.server import caveats as CV
+    rid = fit(world)
+    r = world.S.project.get_result(rid)
+    lim = r.payload["limit_caveat"]
+    assert "held-out samples, so its 1-in-100 rate is approximate" in lim and "trained on every sample" in lim and "With only" not in lim       # 36 out-of-fold distances
+    assert r.var_info["flag"]["caveats"] == [{"id": "in-sample", "text": lim}] and r.var_info["status"]["caveats"][0]["id"] == "in-sample"
+    assert r.var_info["som_cluster"]["caveats"][0]["id"] == "circular-groups"
+    cat = world.get("/api/variables").json()
+    cat = cat["variables"] if isinstance(cat, dict) else cat
+    entry = next(v for v in cat if v["key"] == f"res:{rid}:som_cluster")
+    if "caveats" in entry:                                                     # a FluoViz with the caveat mechanism resolves them
+        assert entry["caveats"][0]["anchor"] == "circular"
+    world.post(f"{B}/{rid}/cluster", json={"k": 3, "method": "kmeans"})
+    assert r.var_info["som_cluster"]["caveats"][0]["text"] == CV.GROUPS_EXPORT
+    tri = A.decode(world.post(f"{B}/{rid}/plane", json={"kind": "index", "key": "trilinear_share"}).json())
+    assert "does not show that a component is one compound" in tri["words"] and "single fluorophore" not in tri["words"]
+    for what, needle in (("positions", "contamination test"), ("clusters", "at least two parts"), ("planes", "two peaks 20 nm apart")):
+        h = world.get(f"{B}/{rid}/export", params={"what": what}).headers.get("X-FluoViz-Notes")
+        if h is None:
+            pytest.skip("this FluoViz has no notes beside a download")
+        assert needle in base64.b64decode(h).decode("utf-8"), what
+    assert world.get(f"{B}/{rid}/export", params={"what": "history"}).headers.get("X-FluoViz-Notes") is None

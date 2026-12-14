@@ -79,7 +79,8 @@ export const AeResults = {
     // 'Generate' exists only for a variational autoencoder: another network (or an older choice of the tab) falls back to the first tab
     const tab7 = computed({ get: () => (A.value.tab7 === 'generate' && !isVae.value ? 'latent' : A.value.tab7), set: (v) => { A.value.tab7 = v; } });
     const ready = computed(() => !!(R.value && A.value.resRid));
-    return { A, R, q, base, nFlagged, isVae, tabs, tab7, ready, level, T, pct, nTxt };
+    const flagCaveat = computed(() => (R.value && R.value.p.recon ? R.value.p.recon.limit_caveat || '' : ''));          // review M36: the limits are partly in-sample
+    return { A, R, q, base, nFlagged, flagCaveat, isVae, tabs, tab7, ready, level, T, pct, nTxt };
   },
   template: `
   <FpcaFrame :n="7" next-label="Check the network" :no-next="!ready" :next-disabled="!ready">
@@ -94,7 +95,7 @@ export const AeResults = {
         <AeStat label="Codes" :value="R.d" :sub="R.family === 'vae' ? 'variational autoencoder' : 'autoencoder'" data-ae-stat7="codes"/>
         <AeStat v-if="base" :label="base.name === 'Functional PCA' ? 'Against functional PCA' : 'Against PCA'" :value="base.text" :sub="base.name + ' with ' + base.k + ' ' + (base.k === 1 ? 'component' : 'components') + ': ' + pct(q.baseline.r2_val) + ' (network: ' + pct(q.r2_val) + ')'" :level="base.level" data-ae-stat7="baseline"
                 help="Is the nonlinear network better than the linear method with the same number of codes, on held-out samples?"/>
-        <AeStat label="Flagged samples" :value="nFlagged + ' of ' + R.n" sub="rebuilt poorly or with an unusual code" data-ae-stat7="flagged"/>
+        <AeStat label="Flagged samples" :value="nFlagged + ' of ' + R.n" :sub="'rebuilt poorly or with an unusual code' + (flagCaveat ? ' (a reason to look, not a test)' : '')" :help="flagCaveat" data-ae-stat7="flagged"/>
       </div>
       <AeVerdict v-if="q.verdict" :level="level">{{ q.verdict }}</AeVerdict>
       <AeTabs v-model="tab7" :tabs="tabs" label="Views of the results"/>

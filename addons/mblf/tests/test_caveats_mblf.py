@@ -1,4 +1,4 @@
-"""Review warnings of the multimodal latent factor add-on (H7, H8): what the variables, the CSV files, the saved model and the page say about what a fit
+"""Review warnings of the multimodal latent factor add-on (H7, H8, M14, M39): what the variables, the CSV files, the saved model and the page say about what a fit
 cannot tell.  Pure Python: no Stan engine (the payload of a fit is built by hand)."""
 import base64
 import pathlib
@@ -59,24 +59,42 @@ def test_h8_step7_and_the_variable_label():
     assert "how typical (in-sample log density per value)" in src and "CV.attach(payload, var_info, summary)" in src
 
 
+# ----------------------------------------------------------------------------- M39: fits that did not converge
+def test_m39_the_numbers_of_the_fit_are_in_the_sentence():
+    pl = payload(K=2, level="bad", max_rhat=1.0712, n_divergent=12)
+    t = CV.convergence_text(pl)
+    assert t == "The sampler did not converge for this fit (largest R-hat 1.071, 12 divergent transitions): the scores and intervals are provisional."
+    cv = CV.variable_caveats(pl, NAMES)
+    assert all(cv[nm][0]["id"] == "failed-checks" and cv[nm][0]["text"] == t for nm in NAMES)
+    assert CV.export_notes(pl, "scores")[0]["text"] == t
+    w = CV.convergence_text(payload(level="warn", max_rhat=1.003, min_ess_bulk=150.0))
+    assert w.startswith("The sampler converged only with warnings") and "smallest effective sample size 150" in w
+    assert CV.convergence_text(payload(level="ok")) is None
+
+
+def test_m39_maximum_likelihood_that_did_not_settle():
+    t = CV.convergence_text(payload(K=1, est="ml", level="warn", converged=True, n_starts_at_optimum=1, n_starts=8))
+    assert "only 1 of 8 starting points reached the best likelihood" in t and "provisional" in t
+
+
 def test_attach_adds_to_var_info_and_summary():
-    pl = payload(K=2, est="ml")
+    pl = payload(K=2, level="bad", max_rhat=1.2, n_divergent=3)
     vi = {nm: {"kind": "numeric", "label": nm, "description": ""} for nm in NAMES}
     summary = {}
     CV.attach(pl, vi, summary)
-    assert [c["id"] for c in vi["mblf_f1"]["caveats"]] == ["rotation-convention"] and [c["id"] for c in vi["mblf_loo"]["caveats"]] == ["in-sample"]
-    assert [c["id"] for c in summary["caveats"]] == ["rotation-convention", "in-sample"]
+    assert [c["id"] for c in vi["mblf_f1"]["caveats"]] == ["failed-checks", "rotation-convention"]
+    assert [c["id"] for c in summary["caveats"]] == ["failed-checks", "rotation-convention"]
 
 
 def test_the_notes_travel_in_the_download_header():
     from fluoviz_addon_mblf.server.router import with_notes
-    pl = payload(K=2, est="ml")
+    pl = payload(K=2, est="ml", level="bad", converged=False, n_starts_at_optimum=1, n_starts=4)
     res = with_notes(b"sample,factor1\n", "mblf-1-scores.csv", "text/csv", CV.export_notes(pl, "scores"))
     head = res.headers.get("X-FluoViz-Notes")
     if head is None:
         pytest.skip("this FluoViz has no notes beside a download")
     text = base64.b64decode(head).decode("utf-8")
-    assert "Varimax" in text and "in-sample" in text and res.body == b"sample,factor1\n"
+    assert "provisional" in text and "Varimax" in text and "in-sample" in text and res.body == b"sample,factor1\n"
     assert with_notes(b"x", "a.csv", "text/csv", []).headers.get("X-FluoViz-Notes") is None
 
 
@@ -84,3 +102,10 @@ def test_the_registry_knows_the_identifiers():
     reg = pytest.importorskip("fluoviz.core.caveats").REGISTRY
     for cid, anchor in CV.ANCHOR.items():
         assert reg[cid].anchor == anchor
+
+
+# ----------------------------------------------------------------------------- M14 on the page
+def test_m14_the_trilinear_card_does_not_say_one_fluorophore():
+    js = (WEB / "components/MblfResults.js").read_text()
+    assert "two peaks 20 nm apart: 0.97; same excitation: 1.00" in js and "data-mblf-trilinear-caveat" in js
+    assert "the factor behaves like one fluorophore" not in js and "where a sum of fluorophores is not a sum" in js

@@ -23,7 +23,7 @@ from fluoviz.server.encoding import JsonRouter
 from fluoviz.server.helpers import attachment_headers
 from fluoviz.server.state import get_state
 
-from . import advice, exports, fitjob, history, nonlinear, prep, scans, views
+from . import advice, caveats, exports, fitjob, history, nonlinear, prep, scans, views
 from .methods import REFERENCES, methods_text
 from .request import parse_request
 from .results import RESULT_KIND, frozen_of, get_result, model_of, turn_for_browser
@@ -187,13 +187,22 @@ def methods(rid: str):
     return {"text": methods_text(r, model_of(r)), "references": REFERENCES}
 
 
+def with_notes(data: bytes, name: str, media: str, notes: list) -> Response:
+    """The download with its notes beside it (``<name>_notes.txt``, review warnings); a FluoViz without the notes mechanism gets the file alone."""
+    try:
+        from fluoviz.server.helpers import table_response
+    except ImportError:
+        return Response(data, media_type=media, headers=attachment_headers(name))
+    return table_response(data, name, media, notes or None)
+
+
 @router.get("/{rid}/export")
 def export(rid: str, what: str = "codes", n: int = 24, seed: int = 1, temperature: float = 1.0, format: str = "npz"):
     p = project()
     r = get_result(p, rid)
     base = exports.slug(r.id, "autoencoder")
     if what == "codes":
-        return Response(exports.codes_csv(r), media_type="text/csv", headers=attachment_headers(f"{base}_codes.csv"))
+        return with_notes(exports.codes_csv(r), f"{base}_codes.csv", "text/csv", caveats.codes_notes(r))
     if what == "history":
         return Response(exports.history_csv(r), media_type="text/csv", headers=attachment_headers(f"{base}_history.csv"))
     if what == "reconstruction":

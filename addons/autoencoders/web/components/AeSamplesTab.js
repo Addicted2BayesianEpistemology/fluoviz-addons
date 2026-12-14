@@ -107,13 +107,15 @@ export const AeAnomalies = {
     const run = () => runAnomalies(body());
     function open(id) { A.value.sample = id; }
     const hist = computed(() => (R.value ? histogram(R.value.err, R.value.held, 24, true) : null));          // (the errors span several powers of ten: logarithmic bins)
-    return { A, R, V, slot, ans, run, open, hist, pct, fmt };
+    const flagCaveat = computed(() => (R.value && R.value.p.recon ? R.value.p.recon.limit_caveat || '' : ''));          // review M36
+    return { A, R, V, slot, ans, run, open, hist, pct, fmt, flagCaveat };
   },
   template: `
   <div class="card" data-ae-anomalies>
     <div class="card-head"><h3>Unusual samples</h3></div>
     <div class="card-body col gap-12">
       <p class="fp-note">A sample is unusual when the network rebuilds it much worse than the others (and, for a variational autoencoder, when its code is atypical). Choose how the limit is set, then look at the samples above it.</p>
+      <p class="xs muted" v-if="flagCaveat" data-ae-flag-caveat>{{ flagCaveat }} <a href="#/help?tab=limits&topic=outliers">What these plots can tell you</a></p>
       <div class="row wrap" style="align-items:flex-end;gap:12px 18px">
         <Field label="Method" help="Median plus c × MAD: the limit is the median error plus c times the median absolute deviation (robust to a few bad samples). Quantile: the limit is that quantile of the errors of the held-out samples. Limit of the saved model: the limit a saved version of this network would use."><select class="select sm" v-model="V.method" data-ae-anom-method>
           <option value="mad">Median plus c × MAD</option><option value="quantile">Quantile of the held-out errors</option><option value="saved">Limit of the saved model</option></select></Field>

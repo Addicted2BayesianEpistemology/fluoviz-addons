@@ -9,6 +9,7 @@ from ..core import checks as CH
 from ..core import loo as LOO
 from ..core import structure as ST
 from ..core.posterior import Fitted, thin
+from . import caveats as CV
 
 VIEW_DRAWS = 400          # draws used for the summaries of the page (evenly thinned within the chains)
 
@@ -183,12 +184,18 @@ def assemble(prepared, req, f: Fitted, meta: dict, seconds: float) -> tuple[dict
         var_info[f"mblf_f{k + 1}_sd"] = {"kind": "numeric", "label": f"Latent factor {k + 1} (uncertainty of the score)",
                                          "description": f"The posterior standard deviation of the score of factor {k + 1}: large for samples whose measurements say little about it."}
     variables["mblf_loo"] = base["pointwise"] / np.maximum(nobs, 1)
-    var_info["mblf_loo"] = {"kind": "numeric", "label": "Latent factors: how typical (held-out log density per value)",
-                            "description": "The leave-one-out log predictive density of the sample's measurements, per measured value: low = the model finds the sample surprising."}
+    if CV.is_ml(payload):                                   # review H8: a maximum-likelihood fit leaves nothing out
+        var_info["mblf_loo"] = {"kind": "numeric", "label": "Latent factors: how typical (in-sample log density per value)",
+                                "description": "The log predictive density of the sample's measurements, per measured value, under the maximum-likelihood fit that used the sample "
+                                               "itself (in-sample, optimistic): low = the model finds the sample surprising."}
+    else:
+        var_info["mblf_loo"] = {"kind": "numeric", "label": "Latent factors: how typical (held-out log density per value)",
+                                "description": "The leave-one-out log predictive density of the sample's measurements, per measured value: low = the model finds the sample surprising."}
     if np.isfinite(base["pareto_k"]).any():
         variables["mblf_pareto_k"] = base["pareto_k"]
         var_info["mblf_pareto_k"] = {"kind": "numeric", "label": "Latent factors: influence of the sample (Pareto k)",
                                      "description": "Above 0.7 the model changes noticeably without this sample: it is influential or unusual."}
     summary = {"K": f.K, "estimation": est, "modes": [m.name for m in f.modes], "n_samples": f.N, "converged": verdict["level"] != "bad", "verdict": verdict["level"],
                "elpd_loo": base["elpd"], "covariates": [] if f.cov is None else list(f.cov.labels)}
+    CV.attach(payload, var_info, summary)                   # review H7, H8, M39: what the variables cannot say travels with them
     return payload, variables, var_info, summary, reference

@@ -16,7 +16,7 @@ import { tokens, themeState } from '/static/js/theme.js';
 import { fp, mbJobs, MODE_NICE } from './MblfState.js';
 import { samplePrediction, runCompare } from './MblfActions.js';
 import { MblfVerdict, MblfSection, MblfModeView, MblfBudget, nd, img, arr, modeOf, modeLabel, sourceWords, pct, num } from './MblfCommon.js';
-import { MblfGate, MblfStaleNote } from './MblfResults.js';
+import { MblfGate, MblfStaleNote, ML_HELD_OUT, helpHref } from './MblfResults.js';
 
 // ---------------------------------------------------------------- what the prediction missed
 const RESID_STATS = [{ value: 'value', label: 'Measured − predicted', title: 'The residual in the units of the mode' },
@@ -163,28 +163,32 @@ const MblfCompare = {
     });
     const pitLayout = { xaxis: { title: 'Where the measured value falls in its predictive distribution (PIT)', range: [0, 1] }, yaxis: { title: 'Share of the values', tickformat: '.0%' }, margin: { t: 10 }, bargap: 0.05, showlegend: false };
     const coverClass = (r, l) => { const c = r.coverage[String(l)]; return Math.abs(c - l) > 0.1 ? 'bad' : Math.abs(c - l) > 0.05 ? 'warn' : 'ok'; };
+    const ml = computed(() => p.value.estimation === 'ml');                  // review H8: a maximum-likelihood fit leaves no sample out
+    const mlCaveats = computed(() => (ml.value ? [{ id: 'in-sample', text: ML_HELD_OUT, anchor: 'outliers', level: 'warning' }] : []));
     const verdict = computed(() => {
       if (!block.value || !rows.value.length) return null;
       const best = rows.value[0], simple = rows.value.find((r) => r.key === block.value.one_se) || best, none = rows.value.find((r) => r.key === 'nothing');
       const w = none && none.mean_width80 ? 1 - simple.mean_width80 / none.mean_width80 : null;
-      let txt = `Held out, the ${modeLabel(modeOf(fp.mb.res, target.value)).toLowerCase()} is best predicted from ${sourceWords(best.sources, best.covariates)}.`;
+      let txt = `${ml.value ? 'In-sample (not held out)' : 'Held out'}, the ${modeLabel(modeOf(fp.mb.res, target.value)).toLowerCase()} is best predicted from ${sourceWords(best.sources, best.covariates)}.`;
       if (simple.key !== best.key) txt += ` The simplest choice within one standard error of the best is ${sourceWords(simple.sources, simple.covariates)}.`;
       if (w !== null && Number.isFinite(w)) txt += ` It makes the 80 % intervals ${pct(Math.abs(w), 0)} ${w >= 0 ? 'narrower' : 'wider'} than knowing nothing about the sample.`;
       const c95 = simple.coverage['0.95'];
       txt += ` Its 95 % intervals contain ${pct(c95, 0)} of the measured values${Math.abs(c95 - 0.95) <= 0.05 ? ': the uncertainty is honest.' : c95 < 0.95 ? ': the intervals are too narrow, the model is over-confident here.' : ': the intervals are wider than they need to be.'}`;
+      if (ml.value) txt += ` ${ML_HELD_OUT}`;
       return txt;
     });
-    return { p, C, targets, target, block, rows, running, run, sel, calTraces, calLayout, pitTraces, pitLayout, coverClass, verdict, mbJobs, sourceWords, pct, num };
+    return { ml, mlCaveats, ML_HELD_OUT, helpHref, p, C, targets, target, block, rows, running, run, sel, calTraces, calLayout, pitTraces, pitLayout, coverClass, verdict, mbJobs, sourceWords, pct, num };
   },
   template: `
   <div class="col gap-12" data-mblf-compare>
     <p class="fp-note">Every choice of sources is tried on every training sample that has the target, each time as if the sample had been left out of the fit (Pareto-smoothed importance sampling: no refitting). The log predictive density scores the whole predictive distribution (higher is better; the gain over "nothing" is paired, with its standard error); the coverage says whether the intervals contain as many measured values as they claim. Without a full posterior (maximum likelihood) these numbers are in-sample and optimistic.</p>
+    <Callout kind="warning" v-if="ml" data-mblf-ml-in-sample>{{ ML_HELD_OUT }} <a :href="helpHref('outliers')">What these plots can tell you</a></Callout>
     <div class="row wrap"><span class="small">Target</span><Seg :model-value="target" :options="targets" small @update:modelValue="(v) => { C.target = v; C.row = null; }" data-mblf-cmp-target/>
       <button type="button" class="btn primary sm" :disabled="running" @click="run" data-mblf-compare-run><Icon name="play" size="15"/>{{ block ? 'Compare again' : 'Compare every choice of sources' }}</button>
       <button type="button" class="btn danger sm" v-if="running" @click="mbJobs.compare.cancel()">Cancel</button></div>
     <JobBar :job="mbJobs.compare" label="Comparing the sources (held out)"/>
     <template v-if="block">
-      <MblfVerdict level="info" v-if="verdict" data-mblf-cmp-verdict>{{ verdict }}</MblfVerdict>
+      <MblfVerdict :level="ml ? 'warning' : 'info'" v-if="verdict" data-mblf-cmp-verdict>{{ verdict }}</MblfVerdict>
       <div class="table-wrap"><table class="table mblf-cmp-table" data-mblf-cmp-table>
         <thead><tr><th>From</th><th>Log density per sample</th><th>Gain over nothing (± SE)</th><th>Inside 50 %</th><th>Inside 80 %</th><th>Inside 95 %</th><th>Error (RMS)</th><th>Width of the 80 % interval</th></tr></thead>
         <tbody><tr v-for="r in rows" :key="r.key" :class="{ on: sel && r.key === sel.key }" style="cursor:pointer" @click="C.row = r.key" :data-key="r.key">
@@ -193,8 +197,8 @@ const MblfCompare = {
           <td :class="coverClass(r, 0.5)">{{ pct(r.coverage['0.5'], 0) }}</td><td :class="coverClass(r, 0.8)">{{ pct(r.coverage['0.8'], 0) }}</td><td :class="coverClass(r, 0.95)">{{ pct(r.coverage['0.95'], 0) }}</td>
           <td>{{ num(r.rmse, 3) }}</td><td>{{ num(r.mean_width80, 3) }}</td></tr></tbody></table></div>
       <div class="fp-two">
-        <ChartCard title="Calibration of the intervals (held out)" help="For each choice of sources, the share of measured values inside the 50, 80 and 95 % intervals. On the dotted line the intervals are honest; below it they are too narrow." :data="calTraces" flat><PlotlyChart :data="calTraces" :layout="calLayout" :height="300"/></ChartCard>
-        <ChartCard v-if="sel" :title="'PIT of the values predicted from ' + sourceWords(sel.sources, sel.covariates)" help="Where every measured value falls in its own predictive distribution. Flat = calibrated; U-shaped = intervals too narrow; a hump in the middle = too wide; tilted = biased." :data="pitTraces" flat><PlotlyChart :data="pitTraces" :layout="pitLayout" :height="300"/></ChartCard>
+        <ChartCard :title="ml ? 'Calibration of the intervals (in-sample)' : 'Calibration of the intervals (held out)'" :caveats="mlCaveats" help="For each choice of sources, the share of measured values inside the 50, 80 and 95 % intervals. On the dotted line the intervals are honest; below it they are too narrow." :data="calTraces" flat><PlotlyChart :data="calTraces" :layout="calLayout" :height="300"/></ChartCard>
+        <ChartCard v-if="sel" :title="'PIT of the values predicted from ' + sourceWords(sel.sources, sel.covariates)" help="Where every measured value falls in its own predictive distribution. Flat = calibrated; U-shaped = intervals too narrow; a hump in the middle = too wide; tilted = biased." :data="pitTraces" :caveats="mlCaveats" flat><PlotlyChart :data="pitTraces" :layout="pitLayout" :height="300"/></ChartCard>
       </div>
       <p class="muted xs">Computed {{ block.computed }} from {{ block.n_draws }} posterior draws.</p>
     </template>

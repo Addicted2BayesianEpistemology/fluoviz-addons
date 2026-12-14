@@ -80,3 +80,15 @@ def test_d20_d21_help_and_overview():
     root = __import__("pathlib").Path(__file__).resolve().parents[1] / "web"
     assert "the shares of the modes and the total shared variation do not depend on it" in (root / "help/pages.js").read_text()
     assert 'v-for="(it, i) in verdict.items"' in (root / "components/MblfResults.js").read_text()
+
+
+def test_h8_a_saved_maximum_likelihood_model_says_its_reference_is_in_sample(values_model):
+    m, f = values_model
+    old = m.draws.estimation
+    try:
+        m.draws.estimation = "ml"
+        text = str(_saved(m, {"n_samples": 40, "K": 1, "estimation": "ml", "convergence": {"level": "ok", "text": "", "items": [], "max_rhat": None}}).describe())
+    finally:
+        m.draws.estimation = old
+    assert "maximum likelihood" in text and "in-sample and optimistic" in text
+    assert "in-sample and optimistic" not in str(_saved(m, {"n_samples": 40, "K": 1, "estimation": "bayes", "convergence": {"level": "ok", "text": "", "items": [], "max_rhat": 1.0}}).describe())

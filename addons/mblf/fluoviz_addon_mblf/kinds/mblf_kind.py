@@ -159,6 +159,9 @@ class MblfApplier(Applier):
             caveats.insert(0, " ".join([head] + [str(x) for x in conv.get("items") or []]))
         elif not conv:
             caveats.append("This model was saved by an older version that did not keep the convergence verdict of the fit: check it on the page of the result.")
+        if m.draws.estimation == "ml":                             # review H8: nothing was left out of a maximum-likelihood fit
+            caveats.insert(0, "This fit is maximum likelihood: the training samples were not left out, so their coverages, gains and typicality (the limit below) are in-sample and "
+                              "optimistic. Use the full posterior (MCMC) for held-out checks.")
         lims = [D.limit_entry(f"How typical, {lev} % limit (all modes measured)", (m.reference.get("surprise") or {}).get(m.pattern_key([True] * len(m.modes)), {}).get("q01" if lev == "99" else "q05"),
                               "The log predictive density per value below which a sample is reported as unusual.") for lev in ("99",)]
         return D.describe_block(self.saved, inputs, training, lims, caveats)
@@ -175,13 +178,14 @@ class MblfApplier(Applier):
         plot = D.plot_block("Scores of the factors", [f"mblf_f{k + 1}" for k in range(m.K)], [f"Factor {k + 1}" for k in range(m.K)], ev.scores,
                             np.asarray(m.reference.get("scores"), float) if m.reference.get("scores") is not None else None, m.reference.get("ids"))
         diag = [D.diagnostic("How typical the samples are", "Each point is a sample: its log predictive density per measured value (higher = more typical). The grey points are the training "
-                             "samples, scored held out.", "Log density per value", ev.surprise, m.reference.get("surprise_values"), float(np.nanmedian(lim)) if np.isfinite(lim).any() else None,
+                             + ("samples, scored held out." if m.draws.estimation == "bayes" else "samples, scored in-sample (maximum likelihood: optimistic)."), "Log density per value", ev.surprise, m.reference.get("surprise_values"), float(np.nanmedian(lim)) if np.isfinite(lim).any() else None,
                              f"{opt['limit']} % limit")]
         payload = {"plot": plot, "diagnostics": diag, "notes": list(data.notes)}
         summary = D.summary_block(status, n_unusual=int(np.sum(status == "outside")), limit=str(opt["limit"]), modes=[x.name for x in m.modes])
         text = (f"The saved model '{self.saved.title}' (multimodal latent factors of the {D.join_words([x.label for x in m.modes])}) was applied to {D.plural(data.n, 'new sample')}. "
                 f"{D.counts_sentence(status)}  Method: each sample was read like the training samples, its factor scores were computed from what it has (with "
-                f"{int(m.idx.size)} posterior draws), what it lacks was predicted, and the probability of its measurements was compared with the training samples (held out).")
+                f"{int(m.idx.size)} posterior draws), what it lacks was predicted, and the probability of its measurements was compared with the training samples "
+                f"({'held out' if m.draws.estimation == 'bayes' else 'in-sample: the fit is maximum likelihood'}).")
         progress(1.0, "done")
         return ApplyOutput(variables=variables, var_info=info, status=status, reasons=reasons, payload=payload, summary=summary, text=text)
 

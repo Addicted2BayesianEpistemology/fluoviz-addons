@@ -13,6 +13,12 @@ import { fp, ctx, mbJobs, MODE_NICE } from './MblfState.js';
 import { predictable, correlation, contrast, category } from './MblfActions.js';
 import { MblfStat, MblfVerdict, MblfSection, MblfModeView, MblfInterval, MblfBudget, nd, row, img, arr, modeOf, modeLabel, sourceWords, pct, nTxt, num, ivlPct } from './MblfCommon.js';
 
+// What the outputs cannot say (review warnings; the same sentences as fluoviz_addon_mblf/server/caveats.py).  The help page of FluoViz explains each (tab 'limits').
+export const ROTATION = "Factor scores and each factor's share follow one convention (Varimax rotation, order by strength, sign of the largest loading); another convention gives other numbers for the same fit. Predictions, total shared variation and covariate effects do not depend on it.";
+export const ML_HELD_OUT = 'This fit is maximum likelihood: the samples were not left out, so these coverages and gains are in-sample and optimistic. Use the full posterior (MCMC) for held-out checks.';
+export const ML_DENSITY = 'This fit is maximum likelihood: the samples were not left out, so this log density is in-sample and optimistic. Use the full posterior (MCMC) for held-out checks.';
+export const helpHref = (anchor) => `#/help?tab=limits&topic=${anchor}`;
+
 export const STALE_WORDS = { raw: 'the raw data', corrections: 'the corrections', masks: 'the scatter removal or excised regions', window: 'the focus window', samples: 'the sample selection', meta: 'the metadata' };
 
 export const MblfStaleNote = {
@@ -107,15 +113,18 @@ const MblfFactors = {
   setup() {
     const p = computed(() => fp.mb.res.p);
     const V = computed(() => fp.mb.view);
-    const options = computed(() => p.value.factors.map((f, i) => ({ value: i, label: `Factor ${f.factor} (${Math.round(100 * f.share.mean)} %)`, title: `Carries ${ivlPct(f.share)} of the shared variation` })));
+    const rotated = computed(() => p.value.factors.length > 1);          // review H7: the scores and the share of each factor follow one convention
+    const options = computed(() => p.value.factors.map((f, i) => ({ value: i, label: `Factor ${f.factor} (${Math.round(100 * f.share.mean)} %)${rotated.value ? ' *' : ''}`,
+      title: `Carries ${ivlPct(f.share)} of the shared variation.` + (rotated.value ? ` * ${ROTATION}` : '') })));
     const fac = computed(() => p.value.factors[Math.min(V.value.factor, p.value.factors.length - 1)]);
     const weak = computed(() => fac.value.share.upper < 0.02);
-    return { p, V, options, fac, weak, modeOf: (n) => modeOf(fp.mb.res, n), modeLabel, ivlPct };
+    return { p, V, options, fac, weak, rotated, ROTATION, helpHref, modeOf: (n) => modeOf(fp.mb.res, n), modeLabel, ivlPct };
   },
   template: `
   <div class="col gap-12" data-mblf-factors>
     <p class="fp-note">A factor is a pattern shared by all the modes: one loading function per mode, the change of that mode for one standard deviation of the factor's score. The bands are posterior credible bands after aligning the factors across the draws (varimax, then matched in sign and order): dark = 50 %, lighter = 80 % and 95 % at every point; the dashed lines hold the WHOLE curve with 95 % probability. For an EEM choose what the picture shows: the probability of a positive value, or the mean only where the sign is sure, tell where a pattern is credibly present.</p>
     <div class="row wrap"><Seg v-model="V.factor" :options="options" small data-mblf-factor/><span class="grow"></span><Switch v-model="V.simultaneous" label="Band for the whole curve" data-mblf-simultaneous/></div>
+    <p class="xs muted" v-if="rotated" data-mblf-rotation>* {{ ROTATION }} <a :href="helpHref('shares')">What these plots can tell you</a></p>
     <Callout kind="info" v-if="weak">This factor carries less than 2 % of the shared variation even at the top of its interval: the prior has switched it off. It is shown for completeness.</Callout>
     <p class="small">Factor {{ fac.factor }} carries <b>{{ ivlPct(fac.share) }}</b> of the shared variation (posterior mean and 90 % interval).</p>
     <div class="mblf-grid">
@@ -392,17 +401,19 @@ const MblfSamples = {
       const s = p.value.samples, L = nd(p.value.loo.per_value), Kp = nd(p.value.loo.pareto_k);
       const rows = s.ids.map((id, i) => [id, Number.isFinite(L.data[i]) ? Number(L.data[i].toFixed(3)) : null, Number.isFinite(Kp.data[i]) ? Number(Kp.data[i].toFixed(2)) : null]);
       rows.sort((a, b) => (a[1] ?? 0) - (b[1] ?? 0));
-      return { columns: ['Sample', 'Held-out log density per value', 'Pareto k'], rows };
+      return { columns: ['Sample', p.value.estimation === 'ml' ? 'In-sample log density per value' : 'Held-out log density per value', 'Pareto k'], rows };
     });
-    return { p, fx, fy, opts, traces, layout, table, K };
+    const looCaveats = computed(() => (p.value.estimation === 'ml' ? [{ id: 'in-sample', text: ML_DENSITY, anchor: 'outliers', level: 'warning' }] : []));      // review H8
+    const scoreCaveats = computed(() => (K.value > 1 ? [{ id: 'rotation-convention', text: ROTATION, anchor: 'shares', level: 'note' }] : []));      // review H7
+    return { p, fx, fy, opts, traces, layout, table, K, scoreCaveats, looCaveats };
   },
   template: `
   <div class="col gap-12" data-mblf-samples>
     <p class="fp-note">Every sample's factor scores, from everything it has (posterior means; the bars are ± 2 posterior standard deviations). A sample that lacks a mode has wider bars: the measurement it lacks would have told more about its factors. The scores are also variables of FluoViz (step 8).</p>
     <div class="row wrap" v-if="K > 1"><Field label="Across"><select class="select sm" v-model.number="fx"><option v-for="o in opts" :key="o.value" :value="o.value">{{ o.label }}</option></select></Field>
       <Field label="Up"><select class="select sm" v-model.number="fy"><option v-for="o in opts" :key="o.value" :value="o.value">{{ o.label }}</option></select></Field></div>
-    <ChartCard title="Scores of the samples, with their uncertainty" :data="traces" flat><PlotlyChart :data="traces" :layout="layout" :height="420"/></ChartCard>
-    <ChartCard title="The samples the model finds most surprising first" help="The leave-one-out log predictive density of each sample, per measured value (low = surprising), and its Pareto k (above 0.7: the sample is influential, and its held-out number is rough)." :table="table" flat>
+    <ChartCard title="Scores of the samples, with their uncertainty" :data="traces" :caveats="scoreCaveats" flat><PlotlyChart :data="traces" :layout="layout" :height="420"/></ChartCard>
+    <ChartCard title="The samples the model finds most surprising first" help="The leave-one-out log predictive density of each sample, per measured value (low = surprising), and its Pareto k (above 0.7: the sample is influential, and its held-out number is rough)." :table="table" :caveats="looCaveats" flat>
       <div class="table-wrap" style="max-height:320px"><table class="table"><thead><tr><th v-for="c in table.columns" :key="c">{{ c }}</th></tr></thead><tbody><tr v-for="r in table.rows" :key="r[0]"><td>{{ r[0] }}</td><td>{{ r[1] ?? '–' }}</td><td :class="{ bad: r[2] > 0.7 }">{{ r[2] ?? '–' }}</td></tr></tbody></table></div>
     </ChartCard>
   </div>`,

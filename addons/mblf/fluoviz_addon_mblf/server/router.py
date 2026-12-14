@@ -30,6 +30,7 @@ from fluoviz.server.helpers import attachment_headers
 from ..core import engine as E
 from ..core.spec import PRESETS, PRIORS, MblfError
 from . import fitjob, views
+from .caveats import export_notes
 from .methods import REFERENCES, methods_text
 from .request import parse_request
 from .results import for_browser, get_result
@@ -204,4 +205,13 @@ def methods(rid: str):
 def export(rid: str, what: str = "scores"):
     r = get_result(project(), rid)
     data, name, media = views.export(r, what)
-    return Response(data, media_type=media, headers=attachment_headers(name))
+    return with_notes(data, name, media, export_notes(r.payload, what))
+
+
+def with_notes(data: bytes, name: str, media: str, notes: list) -> Response:
+    """The download with its notes beside it (``<name>_notes.txt``, review warnings); a FluoViz without the notes mechanism gets the file alone."""
+    try:
+        from fluoviz.server.helpers import table_response
+    except ImportError:
+        return Response(data, media_type=media, headers=attachment_headers(name))
+    return table_response(data, name, media, notes or None)

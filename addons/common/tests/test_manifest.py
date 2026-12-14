@@ -37,7 +37,7 @@ def test_every_other_add_on_asks_for_a_version_of_it_that_this_one_has(other):
 
 
 def test_the_other_add_ons_are_those_that_share_it():
-    assert OTHERS == ["autoencoders", "mblf", "som"]
+    assert OTHERS == ["autoencoders", "mblf", "mblfplus", "som"]
 
 
 def test_the_build_makes_a_zip_with_the_python_package_and_the_browser_files(tmp_path):

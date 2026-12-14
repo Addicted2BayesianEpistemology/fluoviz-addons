@@ -1,0 +1,108 @@
+"""The fit, run INSIDE the private Stan engine (``core/engine.py``): ``python engine_job.py <job folder>``.
+
+Standalone on purpose: it imports nothing of FluoViz or of the add-on, only the vendored ``mblfplus`` and ``bfp`` (``vendor/``), numpy, scipy and, through them, cmdstanpy.
+
+Input (written by the server): ``input.json`` (``kind``: ``mvtblf_plus`` | ``bfp``, the model settings, the priors, the sampler) and ``input.npz`` (per mode ``C<d>`` coordinates,
+``Y<d>`` ``(M, N)`` data already rescaled, ``W<d>`` quadrature weights, ``B<d>`` basis, ``S<d>`` the scale; ``X`` ``(N, L)`` covariates).  Output: the fit saved by the package
+(``fit/fit.json`` + ``fit/fit.npz``, the draws thinned per chain so that at most ``keep`` remain) and ``output.json`` (the diagnostics on ALL the draws, timings), written before the
+last progress line ``@@ 1.0 done``; a failure writes ``error.json`` (``message`` in plain English, ``detail``).
+"""
+from __future__ import annotations
+
+import json
+import sys
+import time
+import traceback
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "vendor"))
+
+
+def say(frac: float, text: str) -> None:
+    print(f"@@ {frac:.4f} {text}", flush=True)
+
+
+def thin_per_chain(n_draws: int, n_chains: int, keep: int):
+    import numpy as np
+    per = max(1, int(keep) // max(n_chains, 1))
+    if n_draws <= per:
+        return np.arange(n_draws)
+    return np.unique(np.round(np.linspace(0, n_draws - 1, per)).astype(int))
+
+
+def make_model(inp: dict):
+    import mblfplus as mp
+    pri = dict(inp["priors"])
+    common = dict(n_components=int(inp["K"]), n_dark=int(inp["n_dark"]), noise=inp["noise"], a_tau=pri["a_tau"], b_tau=pri["b_tau"], sigma_beta=pri["sigma_beta"],
+                  amp_median=pri["amp_median"])
+    if inp["kind"] == "bfp":
+        import bfp
+        D = int(inp["D"])
+        return bfp.BFP(absorbance=2 if D > 1 else None, link=inp["link"] if D > 1 else "free", slack=bool(inp["slack"]), **common)
+    return mp.MvtBLFPlus(**common)
+
+
+def run(inp: dict, arrays, job: Path) -> dict:
+    import numpy as np
+    import mblfplus as mp
+    D = int(inp["D"])
+    modes = []
+    for d in range(1, D + 1):
+        m = mp.FunctionalData(arrays[f"C{d}"], arrays[f"Y{d}"], arrays[f"W{d}"]).set_basis(arrays[f"B{d}"])
+        m.scale = float(arrays[f"S{d}"])
+        modes.append(m)
+    X = arrays["X"] if int(inp["L"]) > 0 else None
+    model = make_model(inp)
+    say(0.02, "Compiling the Stan program (the first time only: about a minute)")
+    mp.stan_model(model.program, model.stan_dir)
+    say(0.06, "Starting the chains")
+    model.fit(modes, X=X, chains=int(inp["chains"]), iter_warmup=int(inp["warmup"]), iter_sampling=int(inp["draws"]), max_treedepth=int(inp["max_treedepth"]),
+              adapt_delta=float(inp["adapt_delta"]), seed=int(inp["seed"]), output_dir=str(job / "stan"), show_console=True)
+    say(0.9, "Checking the convergence of the chains")
+    diag = model.diagnostics()
+    diag["divergent_per_chain"] = [int(x) for x in model.sample_stats["divergent"].sum(axis=1)]
+    diag["stepsize"] = [float(x) for x in model.sample_stats["stepsize"][:, -1]]
+    diag["mean_leapfrog"] = float(model.sample_stats["n_leapfrog"].mean())
+    diag["ebfmi"] = [float(x) for x in mp.diagnostics.ebfmi(model.sample_stats["energy"])] if hasattr(mp.diagnostics, "ebfmi") else []
+    say(0.95, "Keeping the draws")
+    C, S = model.draws["lp__"].shape
+    idx = thin_per_chain(S, C, int(inp["keep"]))
+    model.draws = {k: np.asarray(v)[:, idx] for k, v in model.draws.items()}
+    model.sample_stats = {k: np.asarray(v)[:, idx] for k, v in model.sample_stats.items()}
+    if getattr(model, "relabelling", None) is not None:
+        model.relabelling["permutations"] = model.relabelling["permutations"][:, idx]
+        model.relabelling["congruence"] = model.relabelling["congruence"][:, idx]
+    model.save(job / "fit")
+    info = {k: float(v) for k, v in model.info.items() if k.startswith("seconds")}
+    info.update(kept_per_chain=int(idx.size), thin=int(S // max(idx.size, 1)), chains=int(C), draws_per_chain=int(S))
+    return {"diagnostics": diag, "info": info}
+
+
+def main(job: Path) -> int:
+    import numpy as np
+    try:
+        inp = json.loads((job / "input.json").read_text(encoding="utf-8"))
+        arrays = dict(np.load(job / "input.npz"))
+        t0 = time.time()
+        meta = run(inp, arrays, job)
+        meta["seconds"] = time.time() - t0
+        (job / "output.json").write_text(json.dumps(meta, default=float), encoding="utf-8")
+        say(1.0, "done")
+        return 0
+    except Exception as exc:                                             # noqa: BLE001 - every failure must reach the person as a sentence
+        text = traceback.format_exc()
+        msg = str(exc)
+        if "compil" in text.lower() and ("make" in text.lower() or "error" in text.lower()):
+            msg = "The Stan program could not be compiled in the engine. Remove the engine and prepare it again; if that does not help, report it."
+        elif "RuntimeError" in text and "sampl" in text.lower():
+            msg = f"The sampler stopped with an error: {exc}"
+        else:
+            msg = f"The fit failed: {exc}"
+        (job / "error.json").write_text(json.dumps({"message": msg, "detail": text[-6000:]}), encoding="utf-8")
+        print(text, flush=True)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(Path(sys.argv[1])))

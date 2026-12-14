@@ -6,12 +6,13 @@ Optional tools for FluoViz (an explorer for fluorescence excitation-emission mat
 |---|---|---|
 | `autoencoders` | autoencoders (AE) and variational autoencoders (VAE) for EEMs and absorbance, also **functional** versions on the coefficients of the Functional-PCA bases with a `smoothify` penalty; latent-space tools, tools that show which nonlinear trend each code fits, anomaly detection, saved models; advanced training settings; samples that lack part of the domain are handled | PyTorch (CPU), about 130 MB |
 | `mblf` | **Bayesian multimodal latent factors** (mblf-python, Ursino, Epifani and Trovò) of EEMs, absorbance spectra and other values, with covariates: shared factors with credible bands, how much of each mode the others predict, predictions of any mode of a sample with the uncertainty split into four parts, every choice of predictors compared held out (coverage, PIT), saved models | none at install; the page prepares a private **Stan engine** once (CmdStan + compiler, about 450 MB, inside the add-on's folder) |
-| `common` | **shared code** of the model add-ons (reading the project's data as functions, the limits of the checks, saving and reopening models, the small pieces of their pages and guides). It has no page and is never installed on its own: FluoViz adds it when you install `autoencoders` or `som`, and removes it with the last of them | none |
+| `mblfplus` | **Bayesian non-negative latent classes** of EEMs (MvtBLF+ and BFP, the Bayesian PARAFAC), alone or with the absorbance spectra and covariates: classes with credible bands, BFP's emission and excitation spectra, the Kasha link to the absorbance with apparent yields, dark classes, a measurement error learned from the data (a floor and a proportional part), covariate effects on the classes with the range the data cannot decide (the feasible set) | none at install; the same private **Stan engine** as `mblf` (prepared once, about 450 MB; when `mblf` has it, it is used) |
+| `common` | **shared code** of the model add-ons (reading the project's data as functions, the limits of the checks, saving and reopening models, the small pieces of their pages and guides). It has no page and is never installed on its own: FluoViz adds it when you install `autoencoders`, `som`, `mblf` or `mblfplus`, and removes it with the last of them | none |
 | `som` | self-organising maps (SOM) of EEMs and absorbance, on the pixels or on the coefficients of the Functional-PCA bases (functional version), with a choice of distance (plain or regularised Mahalanobis), prototypes and planes on the grid, groups, held-out checks, saved models | none (numpy and scipy, already in FluoViz) |
 
 The shared add-on [`addons/common`](addons/common/docs/README.md) is a **library add-on** (`"library": true` in its manifest) and the other two name it in `requires_addons`; this is a feature of the FluoViz framework (`docs/modules/addons.md`, "Add-ons that need other add-ons"), so the add-ons here need a FluoViz that has it.
 
-Specification of the first add-on: [`addons/autoencoders/SPEC.md`](addons/autoencoders/SPEC.md); user note: [`docs/README_user.md`](addons/autoencoders/docs/README_user.md).  Second add-on: [`addons/som/SPEC.md`](addons/som/SPEC.md) (the long brief is [`PROMPT.md`](addons/som/PROMPT.md)), user note [`docs/README_user.md`](addons/som/docs/README_user.md).  Third add-on: [`addons/mblf/SPEC.md`](addons/mblf/SPEC.md), user note [`docs/README_user.md`](addons/mblf/docs/README_user.md), routes [`docs/api.md`](addons/mblf/docs/api.md).  The framework that loads add-ons (manifest, index, the `register(api)` hook) is documented in FluoViz itself (`docs/modules/addons.md`, `docs/modules/addons_core.md`).
+Specification of the first add-on: [`addons/autoencoders/SPEC.md`](addons/autoencoders/SPEC.md); user note: [`docs/README_user.md`](addons/autoencoders/docs/README_user.md).  Second add-on: [`addons/som/SPEC.md`](addons/som/SPEC.md) (the long brief is [`PROMPT.md`](addons/som/PROMPT.md)), user note [`docs/README_user.md`](addons/som/docs/README_user.md).  Third add-on: [`addons/mblf/SPEC.md`](addons/mblf/SPEC.md), user note [`docs/README_user.md`](addons/mblf/docs/README_user.md), routes [`docs/api.md`](addons/mblf/docs/api.md).  Fourth add-on: [`addons/mblfplus/SPEC.md`](addons/mblfplus/SPEC.md), user note [`docs/README_user.md`](addons/mblfplus/docs/README_user.md).  The framework that loads add-ons (manifest, index, the `register(api)` hook) is documented in FluoViz itself (`docs/modules/addons.md`, `docs/modules/addons_core.md`).
 
 ## Layout
 
@@ -40,6 +41,10 @@ The Install button always reads `https://github.com/<owner>/fluoviz-addons/relea
 
 | add-ons release | for FluoViz | versions |
 |---|---|---|
+| v1.6.0 | 1.3.2 or newer | common 1.0.3, autoencoders 1.2.1, som 1.1.1, mblf 1.2.1, mblfplus 1.0.0 (new: non-negative latent classes, MvtBLF+ and BFP; FluoViz 1.3.3 explains its two caveats on the help page, 1.3.2 shows them as plain notes) |
+| v1.6.0 (kept from v1.4.0) | 1.3.0–1.3.1 | common 1.0.2, autoencoders 1.2.0, som 1.1.0, mblf 1.2.0 |
+| v1.6.0 (kept from v1.3.0) | 1.2.x | common 1.0.1, autoencoders 1.1.2, som 1.0.2, mblf 1.1.0 |
+| v1.6.0 (kept from v1.1.0) | 1.1.x | common 1.0.0, autoencoders 1.1.0, som 1.0.0 |
 | v1.5.0 | 1.3.2 or newer | common 1.0.3, autoencoders 1.2.1, som 1.1.1, mblf 1.2.1 (warnings on what the results can and cannot tell you, with links to FluoViz's help page; notes beside the CSV files; MBLF fixes D20–D22 — all need FluoViz 1.3.2's caveats and CSV notes) |
 | v1.5.0 (kept from v1.4.0) | 1.3.0–1.3.1 | common 1.0.2, autoencoders 1.2.0, som 1.1.0, mblf 1.2.0 |
 | v1.5.0 (kept from v1.3.0) | 1.2.x | common 1.0.1, autoencoders 1.1.2, som 1.0.2, mblf 1.1.0 |
@@ -73,6 +78,7 @@ bash scripts/run_tests.sh <this repository>/addons/som/tests -q -p no:cacheprovi
 bash scripts/run_tests.sh <this repository>/addons/common/tests -q -p no:cacheprovider
 # the multimodal latent factor tests that fit a model need a Stan engine (an environment with cmdstan, cmdstanpy, xarray, numpy, scipy); without it they are skipped
 FLUOVIZ_MBLF_ENGINE=<that environment> bash scripts/run_tests.sh <this repository>/addons/mblf/tests -q -p no:cacheprovider
+FLUOVIZ_MBLFPLUS_ENGINE=<that environment> bash scripts/run_tests.sh <this repository>/addons/mblfplus/tests -q -p no:cacheprovider
 ```
 
 `FLUOVIZ_ADDONS_DEV` loads the working copy in place (no download, no copy, no libraries installed).  An add-on that needs the shared add-on (`requires_addons`) only starts when the shared add-on is loaded too: name the folder `addons` as above, or list both folders separated by `:` (`;` on Windows).

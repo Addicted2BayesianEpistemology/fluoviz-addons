@@ -17,7 +17,7 @@ REPO = Path(__file__).resolve().parents[3]
 spec = importlib.util.spec_from_file_location("build_addon", REPO / "scripts" / "build_addon.py")
 build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
-IDS = ("autoencoders", "common", "mblf", "som")
+IDS = ("autoencoders", "common", "mblf", "mblfplus", "som")
 # what earlier releases offered: v1.1.0 for FluoViz >= 1.1.0, v1.3.0 for FluoViz >= 1.2.0, v1.4.0 for FluoViz >= 1.3.0 (each release keeps the entries of the one before)
 GENERATIONS = [({"autoencoders": "1.1.0", "common": "1.0.0", "som": "1.0.0"}, ">=1.1.0,<2"),
                ({"autoencoders": "1.1.2", "common": "1.0.1", "som": "1.0.2", "mblf": "1.1.0"}, ">=1.2.0,<2"),

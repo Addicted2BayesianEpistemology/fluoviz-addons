@@ -1,6 +1,5 @@
 /* The page Non-negative latent classes (add-on).  Colours only through the tokens of FluoViz (css/tokens.css); every class starts with mblfplus-. */
 .mblfplus-page { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-.mblfplus-page .mblfplus-top { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 14px; align-items: start; }
 .mblfplus-page .mblfplus-section { display: flex; flex-direction: column; gap: 8px; }
 .mblfplus-page .mblfplus-section + .mblfplus-section { border-top: 1px solid var(--line); padding-top: 12px; }
 .mblfplus-page .mblfplus-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px 14px; }
@@ -36,9 +35,66 @@
 .mblfplus-page td.warn { color: var(--st-warning-ink, var(--st-warning)); }
 .mblfplus-page td.ok { color: var(--st-good-ink, var(--st-good)); }
 
-@media (max-width: 1250px) { .mblfplus-page .mblfplus-top { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 760px) {
   .mblfplus-page .mblfplus-gallery, .mblfplus-page .mblfplus-parts { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
   .mblfplus-page .fp-stats { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
 }
 .mblfplus-page td.small, .mblfplus-page td.wrap { white-space: normal; overflow: visible; text-overflow: clip; min-width: 200px; }
+
+/* classes that may be empty (their size interval reaches zero): greyed out */
+.mblfplus-page .mblfplus-thumb.empty .eem-box, .mblfplus-page .mblfplus-empty .card-body > .eem-box, .mblfplus-page .mblfplus-empty .fp-two { opacity: 0.45; filter: grayscale(1); }
+.mblfplus-page .mblfplus-thumb.empty { border-style: dashed; }
+.mblfplus-page .mblfplus-badge { display: inline-block; padding: 1px 7px; border-radius: 9px; font-size: 11.5px; font-weight: 600; color: var(--st-warning-ink, var(--st-warning));
+  background: color-mix(in srgb, var(--st-warning) 14%, transparent); white-space: nowrap; }
+
+/* the correlation between the classes */
+.mblfplus-page table.mblfplus-corr td { text-align: center; font-variant-numeric: tabular-nums; min-width: 110px; }
+.mblfplus-page table.mblfplus-corr th { white-space: nowrap; }
+
+/* step 9 (Use) */
+.mblfplus-page .mblfplus-varlist { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 6px 14px; }
+.mblfplus-page .mblfplus-varlist li { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.mblfplus-page .mblfplus-varlist .small { overflow-wrap: anywhere; }
+.mblfplus-page .fp-recipe { max-width: 100%; }
+
+/* the scan: how many classes, which model */
+.mblfplus-page .mblfplus-scan-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px 14px; align-items: end; }
+.mblfplus-page .mblfplus-scan-controls .check { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; font-size: 13.5px; }
+.mblfplus-page .mblfplus-checklist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; }
+.mblfplus-page .mblfplus-checklist li { display: flex; gap: 10px; align-items: flex-start; }
+.mblfplus-page .mblfplus-light { flex: none; width: 12px; height: 12px; margin-top: 4px; border-radius: 50%; background: var(--line-strong); }
+.mblfplus-page .mblfplus-light.good { background: var(--st-good); }
+.mblfplus-page .mblfplus-light.warning { background: var(--st-warning); }
+.mblfplus-page .mblfplus-light.critical { background: var(--st-critical); }
+.mblfplus-page .mblfplus-light.unknown { background: transparent; border: 2px solid var(--line-strong); }
+.mblfplus-page .mblfplus-scan-table td, .mblfplus-page .mblfplus-scan-table th { white-space: nowrap; padding-left: 6px; padding-right: 6px; }
+.mblfplus-page .mblfplus-scan-table th { white-space: normal; vertical-align: bottom; min-width: 4.5em; }
+.mblfplus-page .mblfplus-scan-table td.wrap { white-space: normal; }
+/* the table is wider than the page at 1300 px: the model words wrap, the numbers stay on one line, and the column "Fit this one" stays in view on the right */
+.mblfplus-page .mblfplus-scan-table td:first-child { white-space: normal; min-width: 11em; max-width: 16em; }
+.mblfplus-page .mblfplus-scan-table td:last-child, .mblfplus-page .mblfplus-scan-table th:last-child { position: sticky; right: 0; background: var(--surface); box-shadow: -6px 0 6px -6px rgba(0, 0, 0, .25); z-index: 1; }
+.mblfplus-page .mblfplus-scan-table th:last-child { background: var(--surface-2); z-index: 3; min-width: 0; }
+.mblfplus-page .mblfplus-scan-table tr.on td:last-child { background: var(--surface-2); }
+/* the samples not in the fit (step 7) */
+.mblfplus-page .mblfplus-leftout td { vertical-align: top; }
+.mblfplus-page .mblfplus-leftout .chip.good { color: var(--ok, #2e7d32); }
+.mblfplus-page .mblfplus-leftout .chip.warning { color: var(--warn, #b26a00); }
+.mblfplus-page .mblfplus-leftout .chip.bad { color: var(--bad, #c62828); }
+.mblfplus-page .mblfplus-badge.ok { color: var(--st-good-ink, var(--st-good)); background: color-mix(in srgb, var(--st-good) 14%, transparent); }
+
+/* the steps (1.1.0): two fields side by side, the points of the model against the limit of the basis, tables that wrap in a narrow column */
+.mblfplus-page .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+.mblfplus-page .mblfplus-meter { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.mblfplus-page .mblfplus-meter > span { display: block; height: 100%; background: var(--accent); }
+.mblfplus-page .mblfplus-meter.over > span { background: var(--st-critical); }
+.mblfplus-page [data-mblfplus-check-table] th, .mblfplus-page [data-mblfplus-check-table] td,
+.mblfplus-page [data-mblfplus-adequacy] th, .mblfplus-page [data-mblfplus-adequacy] td { white-space: normal; overflow: visible; text-overflow: clip; }
+.mblfplus-page table.mblfplus-summary th { white-space: nowrap; width: 1%; vertical-align: top; }
+.mblfplus-page table.mblfplus-summary td { white-space: normal; overflow: visible; text-overflow: clip; vertical-align: top; }
+.mblfplus-page table.mblfplus-summary td.num { width: 1%; white-space: nowrap; text-align: right; }
+.mblfplus-page [data-mblfplus-dropped-table] td { white-space: normal; }
+.mblfplus-page .field select.input { max-width: 100%; }
+@media (max-width: 760px) {
+  .mblfplus-page .pair { grid-template-columns: minmax(0, 1fr); }
+  .mblfplus-page table.mblfplus-summary th { white-space: normal; width: auto; }
+}

@@ -24,7 +24,7 @@ export function makeParts({ name, prefix }) {
     components: { Icon },
     props: { level: { type: String, default: 'info' }, title: { type: String, default: '' } },
     setup(props) { return { kind: computed(() => (props.level === 'good' ? 'good' : props.level === 'warn' || props.level === 'warning' ? 'warning' : props.level === 'critical' ? 'critical' : 'info')) }; },
-    template: `<div class="callout" :class="kind" data-${prefix}-verdict :data-level="level"><Icon :name="kind === 'good' ? 'check-circle' : kind === 'info' ? 'info-circle' : 'exclamation-triangle'"/><div class="grow"><b v-if="title">{{ title }} </b><slot/></div></div>`,
+    template: `<div class="callout" :class="kind" data-${prefix}-verdict :data-level="level"><Icon :name="kind === 'good' ? 'check-circle' : kind === 'info' ? 'info-circle' : 'exclamation-triangle'"/><div class="grow"><b v-if="title">{{ title + ' ' }}</b><slot/></div></div>`,
   };
 
   /** A block of a step: a heading, one sentence about what it is, then the controls. */

@@ -64,10 +64,24 @@ class FakeAPI:
     def add_result_kind(self, kind, noun, saveable=False):
         self.result_kinds.append((kind, noun, saveable))
 
+    def add_saved_kind(self, kind, label, applier, result_kinds=(), freezer=None):
+        from fluoviz_addon_common.kinds import register_standalone
+        register_standalone(kind, label, applier, freezer, result_kinds[0] if result_kinds else None)
+
+
+def forget_kind() -> None:
+    """The saved-model kind of an earlier app of the same test process is forgotten: the next app registers it again."""
+    from fluoviz.analysis.frozen import KINDS
+    from fluoviz.server import saved_kinds
+    KINDS.pop("mblfplus", None)
+    saved_kinds.FREEZERS.pop("mblfplus", None)
+    saved_kinds.SAVEABLE_LABELS.pop("mblfplus", None)
+
 
 def make_app(workspace: Path, loader: bool = True):
     from fluoviz.server.app import create_app
     from fluoviz.server.state import reset_state
+    forget_kind()
     saved = os.environ.get("FLUOVIZ_ADDONS_DEV")
     if loader:
         os.environ["FLUOVIZ_ADDONS_DEV"] = os.pathsep.join([str(ADDON), str(ADDON.parent / "common")])

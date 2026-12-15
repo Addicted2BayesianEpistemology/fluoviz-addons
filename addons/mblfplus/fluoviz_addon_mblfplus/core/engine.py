@@ -35,6 +35,8 @@ JOB_SCRIPT = Path(__file__).resolve().parents[1] / "engine_job.py"
 SHARED_FROM = "mblf"                 # the add-on whose engine (the same packages) is used when this one has none
 _CHAIN = re.compile(r"Chain \[(\d+)\]\s+Iteration:\s*(\d+)\s*/\s*(\d+)")
 _LOCK = threading.Lock()
+_RUNNING: set = set()                # the child processes of jobs that run now (stopped by stop_all when the add-on is removed or updated)
+_RUN_LOCK = threading.Lock()
 
 
 try:                                                                    # the exception FluoViz's job runner understands as "cancelled"
@@ -169,8 +171,28 @@ def _kill_tree(proc: subprocess.Popen) -> None:
             pass
 
 
+def stop_all() -> int:
+    """Stop every engine process this add-on started (with everything they started); returns how many were running."""
+    with _RUN_LOCK:
+        procs = list(_RUNNING)
+    for p in procs:
+        if p.poll() is None:
+            _kill_tree(p)
+    return len(procs)
+
+
 def _pump(proc: subprocess.Popen, on_line, progress) -> list[str]:
     """Read the child's output line by line (a thread), call ``on_line`` for each one, and stop the child when ``progress`` raises (Cancel).  Returns the last lines."""
+    with _RUN_LOCK:
+        _RUNNING.add(proc)
+    try:
+        return _pump_lines(proc, on_line, progress)
+    finally:
+        with _RUN_LOCK:
+            _RUNNING.discard(proc)
+
+
+def _pump_lines(proc: subprocess.Popen, on_line, progress) -> list[str]:
     tail: list[str] = []
     lines: list[str] = []
     lock = threading.Lock()

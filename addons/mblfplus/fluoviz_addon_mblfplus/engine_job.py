@@ -4,7 +4,8 @@ Standalone on purpose: it imports nothing of FluoViz or of the add-on, only the 
 
 Input (written by the server): ``input.json`` (``kind``: ``mvtblf_plus`` | ``bfp``, the model settings, the priors, the sampler) and ``input.npz`` (per mode ``C<d>`` coordinates,
 ``Y<d>`` ``(M, N)`` data already rescaled, ``W<d>`` quadrature weights, ``B<d>`` basis, ``S<d>`` the scale; ``X`` ``(N, L)`` covariates).  Output: the fit saved by the package
-(``fit/fit.json`` + ``fit/fit.npz``, the draws thinned per chain so that at most ``keep`` remain) and ``output.json`` (the diagnostics on ALL the draws, timings), written before the
+(``fit/fit.json`` + ``fit/fit.npz``, the draws thinned per chain so that at most ``keep`` remain) and ``output.json`` (the diagnostics on ALL the draws, timings, and with
+``loo`` in the input the leave-one-out over the samples: elpd, its SE, p_loo, the pointwise elpd and Pareto k of every sample), written before the
 last progress line ``@@ 1.0 done``; a failure writes ``error.json`` (``message`` in plain English, ``detail``).
 """
 from __future__ import annotations
@@ -32,15 +33,40 @@ def thin_per_chain(n_draws: int, n_chains: int, keep: int):
 
 
 def make_model(inp: dict):
+    """The package's model from the settings of ``input.json`` (keys added in 1.1.0 are optional: an older request gets the package's defaults)."""
     import mblfplus as mp
     pri = dict(inp["priors"])
+    D = int(inp["D"])
     common = dict(n_components=int(inp["K"]), n_dark=int(inp["n_dark"]), noise=inp["noise"], a_tau=pri["a_tau"], b_tau=pri["b_tau"], sigma_beta=pri["sigma_beta"],
                   amp_median=pri["amp_median"])
+    common.update({k: float(pri[k]) for k in ("lkj_eta", "b_size", "nu") if k in pri})
+    np_ = inp.get("noise_priors")
+    if np_ and inp["noise"] != "constant":
+        common["noise_priors"] = [dict(np_["fluorescence"])] + [dict(np_["absorbance"]) for _ in range(D - 1)]
     if inp["kind"] == "bfp":
         import bfp
-        D = int(inp["D"])
-        return bfp.BFP(absorbance=2 if D > 1 else None, link=inp["link"] if D > 1 else "free", slack=bool(inp["slack"]), **common)
+        b = dict(inp.get("bfp") or {})
+        extra = {k: b[k] for k in ("slack_scale", "slack_n_basis", "h_scale", "h_n_basis", "emission_lengthscale", "excitation_lengthscale") if k in b}
+        return bfp.BFP(absorbance=2 if D > 1 else None, link=inp["link"] if D > 1 else "free", slack=bool(inp["slack"]),
+                       deviation=bool(inp.get("deviation")) and D > 1, **extra, **common)
     return mp.MvtBLFPlus(**common)
+
+
+def versions() -> dict:
+    """The versions that made the fit (the reproducibility record): the packages, CmdStan, cmdstanpy, numpy, Python."""
+    import platform
+    import numpy as np
+    import bfp
+    import mblfplus as mp
+    out = {"mblfplus": getattr(mp, "__version__", ""), "bfp": getattr(bfp, "__version__", ""), "numpy": np.__version__, "python": platform.python_version()}
+    try:
+        import cmdstanpy
+        out["cmdstanpy"] = cmdstanpy.__version__
+        v = cmdstanpy.cmdstan_version()
+        out["cmdstan"] = ".".join(str(x) for x in v) if v else ""
+    except Exception:                                                    # noqa: BLE001 - the record must never stop a fit
+        out.setdefault("cmdstan", "")
+    return out
 
 
 def run(inp: dict, arrays, job: Path) -> dict:
@@ -65,6 +91,7 @@ def run(inp: dict, arrays, job: Path) -> dict:
     diag["stepsize"] = [float(x) for x in model.sample_stats["stepsize"][:, -1]]
     diag["mean_leapfrog"] = float(model.sample_stats["n_leapfrog"].mean())
     diag["ebfmi"] = [float(x) for x in mp.diagnostics.ebfmi(model.sample_stats["energy"])] if hasattr(mp.diagnostics, "ebfmi") else []
+    loo = leave_one_out(model, inp.get("loo"), int(inp["seed"])) if inp.get("loo") else None
     say(0.95, "Keeping the draws")
     C, S = model.draws["lp__"].shape
     idx = thin_per_chain(S, C, int(inp["keep"]))
@@ -76,7 +103,25 @@ def run(inp: dict, arrays, job: Path) -> dict:
     model.save(job / "fit")
     info = {k: float(v) for k, v in model.info.items() if k.startswith("seconds")}
     info.update(kept_per_chain=int(idx.size), thin=int(S // max(idx.size, 1)), chains=int(C), draws_per_chain=int(S))
-    return {"diagnostics": diag, "info": info}
+    return {"diagnostics": diag, "info": info, "versions": versions(), "loo": loo}
+
+
+def leave_one_out(model, opts: dict, seed: int) -> dict:
+    """PSIS-LOO over the samples (the package's ``loo``: every sample held out whole, its scores integrated by importance sampling) on at most ``max_draws`` posterior
+    draws, before the draws are thinned for keeping.  A failure here never fails the fit: ``{"error": ...}`` is returned instead."""
+    import numpy as np
+    import mblfplus as mp
+    C, S = model.draws["lp__"].shape
+    idx = mp.thin_index(C, S, int(opts["max_draws"]))
+    say(0.9, f"Leave-one-out over the {model.X.shape[0]} samples ({C * idx.size} draws, {int(opts['n_importance'])} importance draws each)")
+    t0 = time.time()
+    try:
+        L = model.loo(max_draws=int(opts["max_draws"]), n_importance=int(opts["n_importance"]), seed=seed)
+    except Exception as exc:                                             # noqa: BLE001 - the fit itself is kept
+        return {"error": f"The leave-one-out could not be computed: {exc}", "seconds": time.time() - t0}
+    k = np.asarray(L["pareto_k"], float)
+    return {"elpd": float(L["elpd"]), "se": float(L["se"]), "p_loo": float(L["p_loo"]), "pointwise": [float(x) for x in np.asarray(L["pointwise"], float)],
+            "pareto_k": [float(x) for x in k], "n_draws": int(C * idx.size), "n_importance": int(opts["n_importance"]), "seconds": time.time() - t0}
 
 
 def main(job: Path) -> int:

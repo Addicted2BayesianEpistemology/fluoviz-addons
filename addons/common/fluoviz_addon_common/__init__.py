@@ -1,4 +1,4 @@
-"""FluoViz add-on ``common``: the code that the model add-ons (Autoencoders, Self-organising map) share.  See ``docs/README.md``.
+"""FluoViz add-on ``common``: the code that the model add-ons (Autoencoders, Self-organising map, Multimodal latent factors ``mblf``, Non-negative latent classes ``mblfplus``) share.  See ``docs/README.md``.
 
 It has no page, no route and no saved-model kind of its own (``library: true``): FluoViz installs it together with the first add-on that needs it, starts it BEFORE them and removes it
 with the last one.  The add-ons import its modules by name (``from fluoviz_addon_common import limits``); its browser files are at ``/addon-web/common/web/...``.
@@ -16,7 +16,7 @@ Python modules (each one numpy-only unless it says so):
 """
 from __future__ import annotations
 
-__version__ = "1.0.3"
+__version__ = "1.0.4"
 
 
 def register(api) -> None:

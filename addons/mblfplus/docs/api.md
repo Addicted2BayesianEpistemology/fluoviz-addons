@@ -1,0 +1,58 @@
+# Non-negative latent classes add-on: the API (`/api/addon/mblfplus`)
+
+Errors are plain-English 400 / 404 (`{"error": {"message"}}`).  Jobs return `{job_id}` (FluoViz's job runner; kinds `mblfplus-engine`, `mblfplus-fit`, `mblfplus-scan`).  Large arrays arrive as FluoViz's encoded typed arrays (`.shape`), small ones as lists.  EEM images are `(n_ex, n_em)` float32 (NaN = nothing).  What the numbers mean: `SPEC.md` (sections cited); the words of the page: `docs/ui.md`.
+
+## 1. The request of a fit, a check, the domain or the basis preview (`core/spec.py`, SPEC section 4)
+
+```json
+{"model": {"kind": "mvtblf_plus" | "bfp", "K": 2, "n_dark": 0, "noise": "smooth_max" | "constant", "link": "kasha" | "free", "slack": false, "deviation": false,
+           "priors": {"a_tau", "b_tau", "sigma_beta", "amp_median", "lkj_eta", "b_size", "nu"},
+           "noise_priors": {"fluorescence": {"floor_rel", "floor_sd", "cv", "cv_sd", "sharp", "sharp_sd"}, "absorbance": {"floor_raw", "floor_sd", "cv", "cv_sd", "sharp", "sharp_sd"}},
+           "bfp": {"slack_scale", "slack_n_basis", "h_scale", "h_n_basis", "emission_lengthscale", "excitation_lengthscale"}},
+ "sampler": {"preset": "quick" | "standard" | "thorough"} | {"chains", "warmup", "draws", "adapt_delta", "max_treedepth", "keep"},
+ "input": {"absorbance": true, "partial": false, "covariates": ["meta:dose", "meta:site"], "categories": {"meta:site": {"coding": "reference" | "sum", "reference": "b"}},
+           "eem_basis": "gp" | "tensor", "grid": {"em_step": 10, "ex_step": 10, "abs_step": 10}, "basis": {"ls_em", "ls_ex", "ls_abs", "energy", "max_basis", "max_basis_abs"},
+           "abs_range": [250, 400] | null, "em_range": [lo, hi] | null, "ex_range": [lo, hi] | null, "min_coverage": 0.5},
+ "seed": 1, "allow_few_samples": false, "loo": true, "title": "", "replace": null}
+```
+
+`em_range`, `ex_range` and `min_coverage` are new in the page in steps (1.1.0): the part of the EEM kept before the grid is picked, and the share of the samples a pixel must be observed in to belong to the domain (0.05 to 1).  A request without them reads as before (the whole axes, 0.5).  Unknown keys are refused; every number is checked against its range in words.
+
+## 2. Routes
+
+| route | what |
+|---|---|
+| `GET /engine` | `{state: ready \| missing \| unavailable, message, source: private \| shared \| given, size_mb, download_mb}` |
+| `POST /engine/prepare` (job) | prepares the private engine (about 450 MB, once) |
+| `DELETE /engine` | removes it (never one shared with mblf or given by the set-up) |
+| `GET /defaults` | `{n_samples, absorbance: {available, n}, covariates, categories, codings, max_levels, max_design, min_per_level, kinds, presets, priors, noise_priors, bfp, grid, min_coverage, basis, safe_basis, eem_bases, max_K, max_dark, scan, loo_default, engine, recommended}`: every setting with `{default, min, max, label}` |
+| `POST /domain` | the domain of a request, nothing built but the domain (section 3) |
+| `POST /check` | what a request would do: `{n_samples, ids, dropped: [[id, why]], lacking, covariates: {labels, …}, modes: [{name, n_points, n_basis, lengthscales, captured, at_cap, axes, units}], adequacy: [{name, ratio, expected, adequate, informative}], suggest: [{key, value, text}], warnings, notes, eem_basis, ok_to_fit}` (nothing fitted) |
+| `POST /basis-preview?n=6` | the first `n` (1 to 12) basis functions of every measurement (section 4) |
+| `POST /fit` (job) | fits and saves `mblfplus-N`; result `{rid}` |
+| `POST /scan` (job) | `{request, kinds, K_min, K_max, seeds, title}`: several fits compared by their leave-one-out, saved as `mblfplus-scan-N` (SPEC 5b) |
+| `GET /scan/{rid}` · `GET /scan/{rid}/export` | a scan for the page; its table as CSV with notes |
+| `GET /{rid}` | `{result, p}`: the payload of the page (SPEC 5), with `stale_words` |
+| `GET /{rid}/sample/{sid}` | one sample: per measurement its data, fitted values, residual and each class's part; `?predict=absorbance \| fluorescence`: that measurement predicted from the other one with its 90 % band against the measured one (`{id, target, source, z, outside, measured_available, text, x, mean, lower, upper, measured, residual}`; for the fluorescence the five are images) |
+| `GET /{rid}/projection` | the samples not in the fit, scored against it (SPEC 6b) |
+| `GET /{rid}/contrast?key=&a=&b=` | level `a` of a category against level `b` (empty = the average of the levels) |
+| `GET /{rid}/compare` · `POST /{rid}/compare` | the PARAFAC models to compare with; the comparison (SPEC 6c) |
+| `GET /{rid}/methods` | `{text, references}` |
+| `GET /{rid}/export?what=&format=` | `scores`, `classes`, `spectra`, `covariates`, `noise`, `diagnostics`, `samples`, `draws`, `openfluor` (SPEC 6), each with its notes (header `x-fluoviz-notes`) |
+
+## 3. `POST /domain`
+
+Body: a request (section 1).  Answer:
+
+```
+{n_samples, units, em, ex, em_full: [lo, hi], ex_full: [lo, hi], em_step, ex_step,
+ mean: image (n_ex, n_em), state: image (n_ex, n_em),        # 0 not in the domain, 1 in the domain but not taken, 2 a point of the model
+ n_pixels_grid, n_domain, n_em, n_ex, em_kept, ex_kept, n_points, limit, limits: {gp: 2500, tensor: 8000}, eem_basis, min_coverage, notes, problem,
+ absorbance: {available, n, wl, mean, wl_full, wl_step, range, from_excitation, n_kept, kept, problem} | null}
+```
+
+`problem` is a sentence when the points are over the limit of the basis (naming the tensor-product basis when it would take them) or fewer than 20, or when a range keeps fewer than 2 wavelengths; the page shows it as a problem of step 2.  `n_points` equals the points of `/check` for the same request.
+
+## 4. `POST /basis-preview?n=6`
+
+Body: a request.  The same prepared data (and cache) as `/check`.  Answer `{modes: [{name, two_d, axes, n_basis, captured, lengthscales, basis, functions, share, at_cap}]}`: `functions` are the first `n` columns of the basis (each scaled by its prior standard deviation, the smoothest first): images `(n_ex, n_em)` on the kept grid for the EEM, curves on `axes[0]` for the absorbance; `share` is the share of the prior variance each carries.  400 for `n` outside 1 to 12 or a request with a problem.

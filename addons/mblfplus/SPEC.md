@@ -9,27 +9,65 @@ to the EEMs of the included samples, on their raw, non-negative scale:
   spectrum; the scores of the samples are log-normal, with covariates on the log-scores and a correlation between classes.
 * **BFP** (Bayesian PARAFAC): every class is an emission spectrum times an excitation spectrum; with the absorbance, the excitation spectrum is linked to the
   class's absorbance (Kasha's rule, `link: "kasha"`; then the class has an apparent quantum yield), or left free; optional **dark classes** (absorbance
-  without fluorescence) and a **slack** (a smooth departure from a product of spectra).
+  without fluorescence), a **slack** (a smooth departure from a product of spectra, scale sigma_r per class) and, with the Kasha link, a **deviation h** from
+  Kasha's rule (`deviation: true`): the absorbance of class k is its excitation spectrum times exp(h_k), h_k = sigma_h Phi_h z_h_k a smooth curve over the
+  absorbance wavelengths, one per class (not per sample), sigma_h one scale for all classes.
 
 The measurement error is the **smooth maximum** of a floor and a proportional part, sd(mu) = (sigma0^k + (c |mu|)^k)^(1/k), with its three parameters per
 measurement learned from the data and log-normal priors set from measured instrument noise (fluorescence: floor 2 % of the median signal, c = 0.03, k = 0.6;
-absorbance: floor the rounding of the instrument, 2.9e-4 AU, c = 0.0035, k = 2), or a constant variance.
+absorbance: floor the rounding of the instrument, 2.9e-4 AU, c = 0.0035, k = 2), or a constant variance. Since 1.1.0 the medians and log-SDs of these
+priors can be set per measurement (`model.noise_priors`), defaults equal to `mblfplus.NOISE_PRESETS`.
 
 The numerics are the packages `mblfplus` and `bfp` (the simplified implementation of the report), vendored in `fluoviz_addon_mblfplus/vendor/` unchanged.
 
 ## 2. From the project to the models (`core/data.py`, `server/prep.py`)
 
-* The EEMs as the Functional PCA reads them (scatter removed as in the project, no pre-treatment), the pixels observed in at least half the samples.
+* The EEMs as the Functional PCA reads them (scatter removed as in the project, no pre-treatment), the pixels observed in at least `min_coverage` of the
+  samples (default 0.5, from 0.05 to 1; 1.1.0: a field of the request, set in step 2 of the page). With `em_range` / `ex_range` (1.1.0) only the
+  wavelengths inside those ranges are kept before the grid is picked (`core/data.kept_axes`); fewer than 2 wavelengths along an axis is refused in words.
 * **The grid**: the points of the instrument's grid about `em_step` x `ex_step` nm apart (default 10 x 10) are **taken, never averaged** (an average has a
-  smaller noise variance and the noise model, made for single pixels, would not hold). At most 2500 points.
+  smaller noise variance and the noise model, made for single pixels, would not hold). At most 2500 points with the GP basis, 8000 with the tensor-product
+  basis (below); a grid over the limit is refused with a sentence that names the spacing and, for the GP basis, the tensor-product basis when it would fit.
 * The absorbance (optional) cleaned like the Corrections page, every `abs_step` nm in its range (default: the excitation range). A sample without a
   spectrum is left out when the absorbance is used.
 * Every mode is divided by the root mean square of its data (the priors know the scale).
 * **The basis**: the eigenfunctions of a squared-exponential Gaussian process with the quadrature weights of the grid, one length-scale per axis
   (default 30 nm emission, 20 nm excitation, 30 nm absorbance), as many as keep 99.9 % of the prior variance, at most 60 (EEM) / 25 (absorbance).
+  When the cap binds, the check reports how many functions would be `needed` and `/check` returns a `suggest` entry (`{key: max_basis | max_basis_abs,
+  value, text}`); the page offers a one-click raise (never automatic; at most 120).
+* **The basis of the EEM** (`input.eem_basis`, 1.1.0, review item 25; `core/data.TensorBasis`):
+  * `gp` (default): the eigenfunctions above, from the eigendecomposition of an M x M matrix on the points of the grid (hence the 2500-point limit);
+  * `tensor`: products of one-dimensional eigenfunctions of the same squared-exponential kernel along the emission and along the excitation (trapezoid weights,
+    `mblfplus.GPBasis` on each axis), sorted by the product of their eigenvalues, as many as keep `energy` of the variance, at most `max_basis`, evaluated
+    at the points of the grid. The kernel is separable, so on the full rectangle these products are the Karhunen-Loeve basis (B B' equals the kernel;
+    tested). The EEM has no points below the scatter lines, and there the products are neither orthogonal nor independent; a first version used them as
+    they were and a real BFP fit mixed badly (R-hat 2.8 against 1.2 for the GP basis with the same settings). So a pool of the leading products (at most
+    400, enough for all but 1e-6 of the variance) is rotated into the eigenbasis of the kernel on the points with their quadrature weights
+    (`W^1/2 F = U s V'`, basis `F V`, eigenvalues `s^2`, cost M q^2): the result is orthogonal on the domain and matches the GP basis on the points (tested:
+    B B' agrees within 2 %, the same number of functions). Nothing of size M x M is decomposed, so the grid may be denser: at most
+    `MAX_PIXELS_TENSOR` = 8000 points. The limit is set by the Stan data, not the basis: the engine writes three arrays of size D x M x p (the basis, the
+    latent basis and the projection) and the pixel-wise likelihood costs time in proportion to M, so 8000 points with 60 functions is about 8 times the
+    data and time of a 1000-point fit;
+  * the package takes the basis as a matrix (`FunctionalData.set_basis`), so no change to the packages was needed; a saved model stores the matrix, so it
+    applies a tensor basis unchanged; `grid[].basis` in the payload names it, and `/check` returns `eem_basis` `{value, label, words, max_points, n_points,
+    n_basis}`;
+  * **FPCA of the samples is not offered.** In both models a class is the exponential of a latent surface in the span of the basis (`latent_basis`), so the
+    basis must describe log-surfaces, not the data. The eigenfunctions of an FPCA of the samples are close to zero wherever the samples have little signal,
+    so every class would be held to the same value (a floor) there, whatever its shape; the FPCA has few functions; and it would use the data twice (in
+    the prior and in the likelihood). The GP and tensor bases are priors that do not see the data.
 * **The basis check** (`mblfplus.basis_adequacy`): the residual of the least-squares basis fit against the noise the priors expect. A basis smoother than
   the narrowest band makes the residual look like proportional noise and inflates it; the check says so before the fit and on the result.
 * Covariates: numeric variables (metadata, results), centred and divided by their SD; samples without them are left out.
+* **Category covariates** (1.1.0, review item 23; `core/data.covariates_from`, `design_raw`, `level_design`): a metadata column that is not numeric (or a
+  key listed in `input.categories`) is a category. Its levels are the labels of the included samples (numbers in numeric order, then text); at most
+  `MAX_LEVELS` = 8 levels, at least 2, at least `MIN_PER_LEVEL` = 2 samples in every level after the samples are chosen, and at most `MAX_DESIGN` = 12
+  design columns in all. Codings:
+  * `reference` (default; the reference is the first level unless chosen): one 0 / 1 column per other level;
+  * `sum`: one column per level but the last (`omitted`), 1 for the level, -1 for the omitted level, 0 otherwise.
+
+  The level columns are centred but not divided by their SD, so a coefficient is the log of the ratio of the scores of a level to the reference (sum: to the
+  average of the levels). The covariates carry `columns` (one entry per design column: `{key, label, kind: numeric | level, level, levels, coding,
+  reference, omitted, mean, sd}`) and `categories` (`{key: {label, levels, counts, coding, reference, omitted}}`).
 
 ## 3. The Stan engine (`core/engine.py`, `engine_job.py`)
 
@@ -42,43 +80,283 @@ The draws are thinned per chain to at most `keep` (default 400) before they leav
 
 ## 4. The request (`core/spec.py`)
 
-`{"model": {kind, K, n_dark, noise, link, slack, priors}, "sampler": {preset | chains, warmup, draws, adapt_delta, max_treedepth, keep},
-"input": {absorbance, covariates, grid, basis, abs_range}, "seed", "allow_few_samples", "title", "replace"}`, checked in plain English.
+`{"model": {kind, K, n_dark, noise, link, slack, deviation, priors, noise_priors, bfp}, "sampler": {preset | chains, warmup, draws, adapt_delta,
+max_treedepth, keep}, "input": {absorbance, partial, covariates, categories, eem_basis, grid, basis, abs_range, em_range, ex_range, min_coverage}, "seed",
+"allow_few_samples", "loo", "title", "replace"}`, checked in plain English. `em_range`, `ex_range` (1.1.0): `[lo, hi]` nm or null (the whole axis);
+`min_coverage` (1.1.0): 0.05 to 1, default 0.5; all three are part of the cache key of the prepared data, and a request of 1.0 without them reads as before. `categories` (1.1.0): `{key: {coding: reference | sum, reference: level | null}}` for keys of `covariates`;
+`eem_basis` (1.1.0): `gp` | `tensor`.
+`loo` (1.1.0): compute the leave-one-out after sampling (true / false; null or absent = `LOO_DEFAULT` of the preset, on for all three: section 5b).
 Presets: quick (2 chains, 300 + 300), standard (4, 1000 + 1000), thorough (4, 2000 + 2000). Default b_tau = 0.02 (see the package: on the raw scale a
 looser prior lets each sample's own deviation absorb a whole class).
+
+* `priors`: a_tau, b_tau, sigma_beta, amp_median and (1.1.0) lkj_eta (LKJ shape of the correlation of the log-scores, 2), b_size (scale of the half-normal
+  prior of the class sizes, 1), nu (degrees of freedom of the scores, 3). Older requests without them read with the package defaults.
+* `noise_priors`: `{fluorescence: {floor_rel, floor_sd, cv, cv_sd, sharp, sharp_sd}, absorbance: {floor_raw, floor_sd, cv, cv_sd, sharp, sharp_sd}}`, each
+  within a range; ignored for the constant noise. Part of the cache key of the prepared data (the basis check uses them).
+* `bfp`: slack_scale (0.25), slack_n_basis (5), h_scale (0.25), h_n_basis (8), emission_lengthscale and excitation_lengthscale (null = the package's
+  automatic choice). `deviation` needs BFP, the absorbance and `link: "kasha"`.
+
+`GET /defaults` returns every default with its range and words, `safe_basis` (120), `covariates` (numeric metadata, as before), `categories` (1.1.0:
+the metadata with levels, `[{key, label, kind, n, levels: [{level, n}], usable, why}]`), `codings`, `max_levels`, `max_design`, `min_per_level`,
+`eem_bases` (`[{value, label, words, max_points}]`), and `recommended`: a complete request (MvtBLF+, K = 2, no dark class,
+smooth maximum, the absorbance on, no covariates, the quick preset) that the page puts in steps 1 to 4 with "Use the recommended settings" (step 1), and
+(1.1.0) `min_coverage` with its range.
 
 ## 5. The result `mblfplus-N` (`core/summaries.py`, `server/payload.py`)
 
 * Per class: its mean contribution to every mode (mean over the samples of score x shape, data units) with a 90 % band; its share of the fluorescence;
   for BFP the emission and excitation spectra with bands, the yield (Kasha link), the slack share.
+* Class sizes (1.1.0): the draws of `size` give each class its share of the sizes of its kind (fluorescent or dark), `size_share`. A class is flagged
+  `empty` when its kind has more than one class and the 5 % quantile of its share is below 1 % (`EMPTY_SHARE`); the page greys it out, the result caveat
+  `empty-class` and the class's variable caveat say so, and `use` = `{K, used, n_dark, dark_used, empty, text}` gives the sentence "The data use m of the K
+  fluorescent classes". `mean_score` carries its `units`.
+* Correlation (1.1.0): `correlation` = `{names, mean, q05, q95, prob_positive}`, K x K over all classes, from the draws of `Corr`.
+* Slack (BFP, 1.1.0): per class `sigma_r` (with `prior_scale`) and `slack_verdict` = `{level: one | group | undecided, text}`: "one" when the 95 %
+  quantile of the slack share is below 5 % and the median of sigma_r below half its prior scale; "group" when the 5 % quantile of the share is above 5 % or
+  the 5 % quantile of sigma_r above a quarter of its prior scale (the page then offers to fit MvtBLF+ with the same settings); "undecided" otherwise.
+* Deviation h (BFP, 1.1.0): per class `deviation` = `{x, q05, median, q95, rms}` (h on the absorbance wavelengths, its root mean square), and
+  `deviation` = `{sigma_h, scale, x, classes}` for the whole model.
 * Scores of the samples (median, 90 % interval, mean, SD), published as variables `mblfplus_c<k>`, `mblfplus_c<k>_sd`, `mblfplus_d<k>` (dark classes) and
   `mblfplus_misfit` (relative residual of the EEM), each with its caveats.
 * Per covariate: the ratio of every class's score between the 10th and the 90th percentile of the covariate, with its interval, the probability that it is
   above one, and the **feasible range** of that ratio (the range of the solutions the data cannot tell apart: `feasible_set`); the relative change per unit.
+  Since 1.1.0 the bounds are computed per draw: `feasible_low_band` and `feasible_high_band` (q05, median, q95; `feasible_low` / `feasible_high` stay the
+  medians), and `sets` compares intervals: `data` when the ratio's interval reaches below the 5 % quantile of the lower bound and above the 95 % quantile of
+  the upper; `prior` when the range reaches clearly beyond the interval on at least one side (95 % quantile of the lower bound below the interval, or 5 %
+  quantile of the upper above it) and the interval reaches beyond the range on neither side; `both` otherwise; `unknown` when a number is missing.
+  Since 1.1.0 every entry has `kind`: `numeric` (`from`, `to`, `classes`, `per_unit`) or `category` (`coding`, `reference`, `omitted`, `levels`
+  `[{level, n}]`, `against` (the reference, or "the average of the levels"), `contrasts` `[{level, against, against_words, classes}]` with every level but
+  the reference against it, `classes` = the first contrast, `per_unit` null). Every row of `classes` is computed by `summaries.ratio_rows` from two
+  standardised designs: `removals(x_out, x_in)` and `feasible_set(x_out=, x_in=)` of the package with the designs of the two levels (`level_design`), so
+  the feasible range of a level is the one of Phase 1. `GET /{rid}/contrast?key=&a=&b=` gives the same rows for any two levels (b empty: against the
+  average of the levels) with `{key, a, b, label, against, n_a, n_b, text}`.
 * The measurement error: posterior of floor, c and k against their priors, and the SD as a function of the signal with its band.
 * Per sample (`/sample/<id>`): the data, the class part, the residual and each class's contribution.
 * The sampler checks (R-hat, ESS, divergences, tree depth, E-BFMI) with a verdict ok / warn / bad in words.
 * Caveats (FluoViz registry ids): `feasible-range`, `not-identification`, `component-size`, and when they apply `failed-checks`, `basis-truncation`
-  (the two new ids are in FluoViz 1.3.3; FluoViz 1.3.2 shows them as plain notes).
+  (the two new ids are in FluoViz 1.3.3; FluoViz 1.3.2 shows them as plain notes), and the add-on's own `empty-class`. Every chart and EEM of the page
+  passes them to its exports (`caveats` / `export-caveats`).
+* Variables carry `units` in `var_info` (fluorescent scores: the units of the EEM; dark scores: absorbance; the misfit: a ratio), so the catalogue,
+  the plots and the notes files show them.
+* `sampler.keep`, `versions` (add-on, FluoViz, mblfplus, bfp, numpy, Python, cmdstanpy, CmdStan, seed; also in the summary) and, for clustering and the
+  analysis pages, `component_images` (FluoViz's `component_images_payload`: the posterior mean of every fluorescent class's EEM at unit score, with
+  `score_vars` = `mblfplus_c<k>`; not sent to the browser).
+* Leave-one-out (1.1.0, review item 13): with `loo` on, the engine computes the package's PSIS-LOO after sampling (`engine_job.leave_one_out`: every sample
+  held out whole, its scores integrated by importance sampling; on at most `LOO_DRAWS` = 400 posterior draws with `LOO_IMPORTANCE` = 32 importance draws, before
+  the draws are thinned for keeping). `loo` = `{elpd, se, p_loo, pointwise, pareto_k, per_value, n_values, n_bad, k_max, n_draws, n_importance, seconds, text}`
+  (`core/choice.loo_summary`; `per_value` = pointwise elpd / the number of observed values of the sample; `n_bad` = samples with Pareto k > 0.7); a failure of
+  the LOO keeps the fit and gives `{error, text}`. Variables `mblfplus_loo` (`per_value`, units "log density per measured value (nats; rescaled data)",
+  caveats `relative-outlier` and the add-on's `loo-plug-in`) and `mblfplus_pareto_k`; `summary.elpd_loo`, `summary.loo_se`. The tab Samples of step 6 lists
+  the ten most surprising samples (lowest `per_value`; without the LOO the ten with the largest misfit, marked in-sample), the tab Leave-one-out of step 8
+  elpd, p_loo and how many samples have k > 0.7.
+* Chains (1.1.0, review item 12): `chains` = `{min, agree, n_chains, text}` (`core/choice.chain_agreement`): the relabelled loadings are averaged chain by
+  chain and compared class by class by their congruence; a class whose smallest congruence between two chains is below 0.95 means the chains sat on
+  different solutions. It raises the verdict to at least `warn` and adds the sentence to its items.
+* A fit that fails keeps its report: `<engine data>/jobs/failed-<job>.json` (message, traceback, error.json, input.json, status; the last 10 kept),
+  logged on `fluoviz.addon.mblfplus`; the job's error is the plain message, the last line of the traceback and the path of the report.
 
 The fit itself is stored in the payload (`fitted`: the package's saved fit as arrays, draws as float32) and read back when the project is opened again.
 
+## 5b. Choosing the number of classes and the model: the scan (1.1.0, review items 11 and 12; `core/spec.ScanSpec`, `core/choice.py`, `server/scanjob.py`)
+
+`POST /scan` (job `mblfplus-scan`, a heavy kind) takes `{"request": <a fit request>, "kinds": ["mvtblf_plus", "bfp"], "K_min", "K_max", "seeds", "title"}`:
+K from 1 to `MAX_SCAN_K` = 5, seeds 1 to 5, at most `MAX_SCAN_FITS` = 20 fits. The plan runs from simple to complex (fewer classes first; at the same number
+BFP, the narrower model, before MvtBLF+), the seeds of one model one after the other (seed, seed + 1, ...). Every fit has the settings of the request with
+its model and number of classes (MvtBLF+ drops the BFP-only switches) and always the leave-one-out.
+
+* The data are prepared once; every fit is its own engine job (`fitting.run`, so the failure reports, Cancel and the progress of a fit are those of a normal
+  fit), with the progress of the whole scan ("Fit 2 of 6 (MvtBLF+ with 2 classes): Sampling the posterior: 40 % ..."). A fit that fails is a line with its
+  error; the others go on. Each fit is summarised as soon as it is back and dropped: the scan keeps numbers, not draws.
+* Per model (the first seed): `use` and the size shares (section 5), `loo` (with the pointwise elpd, for the comparison), the sampler `verdict` and its key
+  numbers, `chains`, `feasible` (`choice.feasible_width`: the widest feasible shear between two classes of a kind, median and 90 % interval over the draws:
+  the share of the unit shape of one class that can move into another with no change in the fit; 0 = unique), the time (sampling, LOO, total), and with
+  seeds > 1 `seeds` (`choice.seed_stability`: every fit matched to the first by the congruence of its posterior mean class shapes, Hungarian assignment within
+  fluorescent and dark classes; per class the smallest congruence; good >= 0.95, warning >= 0.85, critical below) and `other_seeds` (elpd, verdict, classes
+  used of every other seed).
+* `choice` (`choice.choose`): `mblfplus.diagnostics.one_se_rule` on the pointwise elpd of the fits ordered by simplicity: `best` (highest elpd), `chosen` (the
+  simplest within one paired SE of the best), per fit `elpd_diff` and `se_diff` to the best, `n_within`, a sentence.
+* `checks` (`choice.checklist`, the traffic-light list of the PARAFAC page): items `failed`, `converged`, `choice`, `simpler` (the next simpler model against
+  the choice: its paired difference in SEs; good from 2), `pareto` (samples with k > 0.7 for the choice: good none, warning up to 10 %, critical more),
+  `used`, `chains`, `seeds` (unknown when not checked), `feasible` (always `unknown`: the solutions inside the feasible set predict equally well, so no elpd can
+  choose among them); status good | warning | critical | unknown; `verdict` = `{level, text}`.
+
+**Where the scan is kept.** As its own result, kind `mblfplus-scan` (`api.add_result_kind`, manifest `result_kinds`; id `mblfplus-scan-N`; `params` = the scan
+request, so "Scan again with the same settings" replays it; no variables). Why not inside the payload of the open model, as mblf keeps its comparison: a scan
+is the step before a model (it is usually run before any fit), compares several models of which the open one need not be one, and fits on its own settings,
+not on those of a result. As a result of its own it is saved with the project, is marked outdated by FluoViz when the data change (`data_sig`), is listed,
+renamed and deleted with the result bar of FluoViz (a second bar, `kind="mblfplus-scan"`, in the card of step 4), and never mixes with the models in the bar of the
+models or in the variable catalogue.
+
+**Costs** (measured on the synthetic data of the tests: 24 samples, 302 EEM points and 16 absorbance wavelengths, MvtBLF+ with 2 classes, the quick preset of
+2 chains of 300 + 300 iterations, on a shared 24-core machine under a load of about 17):
+
+| step | time |
+|---|---|
+| the fit (sampling) | 953 s |
+| leave-one-out, 400 draws, 32 importance draws (the setting) | 11.7 s (1.2 % of the fit) |
+| leave-one-out, 200 draws, 32 or 64 importance draws | 6.3 s |
+| leave-one-out, 100 draws, 16 importance draws | 3.0 s |
+
+The cost grows with the draws and the samples, hardly with the importance draws (32 and 64 cost the same). Against 400 draws and 64 importance draws, 200
+draws move the pointwise elpd of a sample by up to 0.37 (the SE of the elpd is 122) and change which samples have k > 0.7 (8 against 4); 400 draws and 32
+importance draws move it by 0.04. So `LOO_DRAWS` = 400 and `LOO_IMPORTANCE` = 32, and the leave-one-out is on for every preset (`LOO_DEFAULT`). On these data 4
+to 8 of the 24 samples have a Pareto k above 0.7: a whole EEM held out is a large change of the posterior when there are few samples, so the checklist warns
+up to a fifth of the samples (`PARETO_SHARE`) and turns red above. A scan costs the sum of its fits: K = 1 to 3 of one model with the quick preset is about
+three quick fits (about 45 min on that machine; minutes on an idle one).
+
+`GET /scan/{rid}`: the scan for the page (with `stale_words`); `GET /scan/{rid}/export`: the table as CSV with its notes (what elpd, Pareto k and the shear
+are, the choice, the state of the data). The page's card **How many classes, and which model** (at the end of step 4) starts a scan, shows its progress and
+Cancel, opens earlier scans, and shows the verdict, the checklist, the chart of the elpd (difference to the best with the paired SE, or the elpd with its SE;
+the choice as a star) and the table with **Fit this one** (the scanned settings with that model and number of classes into steps 1 to 4; step 5 opens). Step 8, tab Stability,
+shows the open scan next to the open model (its verdict, its checklist and the line of the same model and number of classes).
+
 ## 6. Routes (`/api/addon/mblfplus`)
 
-`GET /engine`, `POST /engine/prepare` (job), `DELETE /engine`, `GET /defaults`, `POST /check`, `POST /fit` (job), `GET /{rid}`, `GET /{rid}/sample/{sid}`,
-`GET /{rid}/export` (CSV of the scores with its notes).
+`GET /engine`, `POST /engine/prepare` (job), `DELETE /engine`, `GET /defaults` (with `scan` limits, `loo_default` and `min_coverage`), `POST /domain`,
+`POST /check`, `POST /basis-preview` (both 1.1.0, below), `POST /fit` (job),
+`POST /scan` (job), `GET /scan/{rid}`, `GET /scan/{rid}/export` (section 5b), `GET /{rid}/contrast` (section 5), `GET` / `POST /{rid}/compare`
+(section 6c), `GET /{rid}` (with `stale_words`:
+what changed in the data since the fit), `GET /{rid}/sample/{sid}`, `GET /{rid}/methods` (`{text, references}`: the methods paragraph, references to
+published work only), `GET /{rid}/export?what=&format=` with its notes (units, caveats of the result and of the variables, state of the data):
+
+| what | formats | content |
+|---|---|---|
+| scores (default) | csv | per sample and class: median and 90 % interval |
+| classes | csv, npz | mean contribution of every class to every measurement, q05 / median / q95 (long CSV; arrays) |
+| spectra | csv, npz | BFP only: emission and excitation spectra, yields, slack share and sigma_r, h |
+| covariates | csv | ratios, feasible bounds with their intervals, `sets`, change per unit (400 without covariates) |
+| noise | csv | floor, c, k against their priors; sd as a function of the signal |
+| diagnostics | csv | the checks, the sampler settings, the basis check, the versions |
+| samples | npz, csv | data, fitted values and residual of every sample on the model's grid |
+| openfluor | txt | BFP only (1.1.0): the posterior median emission and excitation spectra of the fluorescent classes that are not empty, in the OpenFluor model file FluoViz's PARAFAC page writes (`export_openfluor_text`); query fields name, creator, email, doi, reference, unit, fluorometer, description, sources, ecozones; the notes say that the 90 % bands are not in the file (it has no place for them: `what=spectra` has them) and which class is which component |
+| draws | zip | the package's saved fit (fit.json, fit.npz), README.txt, versions.json; read back with `MvtBLFPlus.load` / `BFP.load` in Python |
+
+The R package saves and reads only its own .rds files, so the draws zip is read in R with jsonlite and RcppCNPy (or reticulate); the packages were not
+changed in 1.1.0.
+
+## 6c. Comparison with PARAFAC and OpenFluor (1.1.0, review item 19; `core/compare.py`, `server/comparison.py`)
+
+`GET /{rid}/compare` lists the PARAFAC models of the project (`parafac`: `[{id, title, nfac, n_em, n_ex, em_range, ex_range, stale}]`), the `kind` of
+comparison (`spectra` for BFP, `surface` for MvtBLF+) and the `limits` (`{same: 0.95, similar: 0.85}`). `POST /{rid}/compare` with `{"parafac": rid}` or
+`{"table_text": ..., "table_name": ...}` (a pasted OpenFluor model file, the older blocks or the loadings CSV of the PARAFAC page, read by FluoViz's own
+`_parse_component_table`) compares the fluorescent classes with the components:
+
+* the reference spectra are read at the wavelengths of the model, as they are when those are wavelengths of the reference (the same grid: FluoViz's PARAFAC
+  fits the same EEMs at every instrument wavelength, the add-on takes a subset), otherwise interpolated linearly; wavelengths outside the reference are left
+  out. `grid` says which (`{interpolated, n_em, n_ex, em_range, ex_range, n_points, text}`);
+* BFP: the Tucker congruence of the emission spectra and of the excitation spectra per posterior draw (200 draws), and their product;
+* MvtBLF+: the congruence of the class surface with the outer product of the component's spectra at the points of the model (for a class that is a
+  product, the product of the two spectral congruences, so stricter than the limit applied to each);
+* pairs one to one by the Hungarian method on the posterior mean of the product (BFP) or of the surface congruence; per pair the median and the 90 %
+  interval of each congruence, `value` (BFP: the smaller of the emission and excitation congruences per draw, as OpenFluor asks both to pass; MvtBLF+: the
+  surface congruence) and `verdict` from its median: `same` at 0.95 or above, `similar` from 0.85, `different` below; `empty` flags a class that may be
+  empty;
+* the answer: `{kind, names, other, pairs: [{k, f, class, component, emission, excitation, combined | surface, value, measure, verdict, empty}], matrix,
+  unmatched_classes, unmatched_components, grid, text, reference: {source, id, title, n_components, note}, limits}`.
+
+The OpenFluor export is `GET /{rid}/export?what=openfluor` (section 6). NMF results are not compared in this version (section 7).
+
+## 6a. The page (1.1.0: nine steps) and its state
+
+The page is a row of nine steps, like the Functional PCA page and the add-ons mblf, som and autoencoders (FluoViz's `FpcaStepper` and `FpcaFrame`, fed by
+the page's own state through `provideFpca(ctx)`, `web/components/PlusState.js`): **1 · What to model** (the measurements, "Use samples that lack the
+absorbance", the covariates and categories, the samples used and those left out with the reason; "Use the recommended settings"), **2 · Domain** (the
+ranges, the minimum coverage and the grid spacings with the picture of the points against the limit of the basis, `POST /domain`), **3 · Basis** (the
+basis of the EEM, its length-scales and size, "Does the basis resolve the data?" from `POST /check` with the one-click raise, the first basis functions
+from `POST /basis-preview`), **4 · Model and sampler** (MvtBLF+ or BFP with the link, the slack, h and the dark classes, the number of classes, the
+measurement error and its priors, the other priors, the presets and Advanced, the leave-one-out switch; the scan card of section 5b), **5 · Fit** (the
+engine card, "What will be fitted" with a button back to the step of every choice, the seed and the title, Fit / Cancel with the progress; step 6 opens
+when the fit ends), **6 · Results** (tabs Classes, Scores, Covariates, Measurement error, Samples; the box "What this cannot tell you"), **7 · Prediction**
+(one measurement of a sample from the other, both ways; the samples not in the fit), **8 · Checks** (tabs Convergence, Leave-one-out, Basis, Stability,
+Versions) and **9 · Use** (variables, clustering and plots, Save this model, every download with OpenFluor for BFP, the methods paragraph). Steps 6 to 9
+show the model open in the result bar; without one they say so and lead to step 5, and an outdated one carries a note. Steps 1 to 4 show their problems
+in the step frame (and on the stepper); step 5 lists them with a button to each step and does not fit until they are solved. The interface words are
+in `docs/ui.md`, the routes in `docs/api.md`.
+
+The settings, the open result, the scan and the step shown are kept per project in FluoViz's UI state (`PUT /api/state/ui`, key `mblfplus`:
+`{set, rid, scan, scanRid, step}`) and read back when the project is opened again; when another project becomes the open one (`store.epoch`), every
+answer of the old one is forgotten. A result deleted from the bar is forgotten at once. When the add-on is removed or disabled (`api.on_remove`), its
+running fits are cancelled and their engine processes stopped; the add-on needs no restart of FluoViz (`libraries_in_server: false`: it imports nothing
+outside FluoViz's environment in the server).
+
+`POST /domain` (body: a fit request; nothing is built but the domain): `{n_samples, units, em, ex, em_full, ex_full, em_step, ex_step, mean, state,
+n_pixels_grid, n_domain, n_em, n_ex, em_kept, ex_kept, n_points, limit, limits: {gp, tensor}, eem_basis, min_coverage, notes, problem, absorbance}`;
+`mean` and `state` are images `(n_ex, n_em)` of the instrument's grid (`state`: 0 not in the domain, 1 in the domain but not taken, 2 a point of the
+model); `problem` says in words when the points are over the limit of the basis or fewer than 20; `absorbance` = `{available, n, wl, mean, wl_full,
+wl_step, range, from_excitation, n_kept, kept, problem}` or null. `POST /basis-preview?n=6` (1 to 12; same prepared data and cache as `/check`):
+`{modes: [{name, two_d, axes, n_basis, captured, lengthscales, basis, functions, share, at_cap}]}`, the first `n` basis functions of every measurement
+(images `(n_ex, n_em)` on the kept grid for the EEM, curves for the absorbance) with the share of the prior variance each carries.
+
+## 6b. Saved models, left-out samples, prediction between modes, samples without the absorbance (1.1.0, review items 14 to 17)
+
+* **Saved models** (`kinds/`, `core/frozen.py`): the result kind `mblfplus` is saveable and the add-on registers the saved-model kind `mblfplus`. The freezer
+  (`kinds/freeze.freeze_mblfplus`) builds the frozen model from the fit when the model is saved (it is not kept in the payload): the posterior draws thinned to
+  200 (over the chains) as float32 (`Lambda`, `tau`, the noise, `size`, `beta`, `s`, `Corr`; not the scores), the basis and points of every mode, the scale, the
+  covariates (keys, mean and SD of the standardisation, the coding of every design column (`columns`, 1.1.0), their mean and covariance over the training
+  samples), the clean-up of the absorbance and the convergence
+  verdict. About 0.2 to 1 MB on the test data. It then scores the training samples with it (the reference: their scores, their log density per measured value per
+  pattern of measurements, their misfit and the absorbance against its prediction) and refuses the save when (a) the scores through the score integral differ
+  from the posterior means of the fit by a median ratio above 1.16 or a largest ratio above 1.65 over the classes that may not be empty (the Monte Carlo error of
+  200 draws with 32 importance draws is a few per cent; a fit that has not converged shows larger differences), or (b) a few training samples read again through
+  FluoViz's data recipe give scores that differ by more than 1e-5 of the largest score (`common.freeze.check_reproduces`). Every number is seeded (seed 20261215, a
+  fresh generator per sample: a sample's numbers do not depend on the others).
+* **The applier** (`kinds/mblfplus_kind.py`, numpy only): reads a new sample at the points of the model (exact coordinates; another grid is refused with a plain
+  message), cleans its absorbance like the training spectra, and integrates its scores over the frozen draws (the package's `score_posterior`, done per sample
+  with the same random numbers). Covariates come from the metadata when the sample has them; otherwise the scores come from the measurements alone with the
+  covariates averaged over the training samples (wider intervals; said in the reasons). A category is coded like the training samples; a level the model
+  was not fitted with makes the covariates of that sample unknown, and the reason names the level and the levels the model knows. Outputs: `mblfplus_c<k>` / `mblfplus_d<k>` with `_sd`, `_lo`, `_hi`;
+  `mblfplus_misfit`, `mblfplus_misfit_abs`, `mblfplus_abs_surprise`, `mblfplus_loo` (log density per measured value: a new sample is held out by nature),
+  `mblfplus_typical`, `mblfplus_measured`, `flag`, `status`. How typical: `inside` at or above the 5 % point of the training samples with the same measurements,
+  `unusual` between the 1 % and 5 % points, `outside` below the 1 % point; the leave-one-out values are the reference when the fit has them (else in-sample,
+  said in the caveats). Option `limit`: 99 (only `outside` is "Poorly described") or 95 (`unusual` too). `inspect` shows the sample, what the classes make of it,
+  the residual and each fluorescent class's part, and its absorbance with the classes and the prediction from the EEM. `describe` gives the convergence verdict,
+  the feasible-set caveat and the rules above. LDA, PLS-DA and cluster models on `res:mblfplus-N:*` are saveable as chains.
+* **Known limit**: FluoViz's data recipe needs every chosen sample to have each measurement the model uses, so a model with the absorbance is applied only to
+  samples with a spectrum. On the page, the left-out samples without a spectrum are scored from their EEM.
+* **Left-out samples** (`server/projection.py`, `GET /{rid}/projection`): the project's samples that are not in the fit (excluded, no absorbance spectrum, a
+  missing covariate) scored with the frozen model, with why they were left out, what they have, how typical they are; unavailable when the data changed.
+* **Prediction between modes** (`GET /{rid}/sample/{sid}?predict=absorbance|fluorescence`): the measurement predicted from the other one (and the covariates)
+  with its 90 % band, the measured one, the residual, the root mean square z and the share outside the band, and a sentence. The fit publishes
+  `mblfplus_abs_surprise` for every sample (in-sample; caveats in its `var_info`).
+* **Samples without the absorbance** (`input.partial`): kept in the fit with their absorbance missing (the package's Stan data take a missing mode); their
+  scores come from the EEM; `/check` lists them in `lacking`; their `mblfplus_misfit_abs` and `mblfplus_abs_surprise` are empty.
 
 ## 7. Not in this version
 
-* **Saved models** (applying a fit to new samples). The package has what it needs (`score_posterior`: the scores of new samples from any of their modes,
-  with the score integral of the report); what is missing is the saved-model kind (the data recipe, the reproduction check), as the add-on mblf has it.
-* Leave-one-out (the package's `loo` costs minutes per fit with the pixel-wise noise; to be run in the engine).
+* K-fold cross-validation (refitting without groups of samples); the leave-one-out is importance sampling from one fit.
+* Stability as an option of a single fit (it is a scan with one model and one number of classes and several seeds).
 * Values other than EEM and absorbance as modes.
+* A basis from a functional PCA of the samples (section 2 says why).
+* Comparison with NMF results.
 
 ## 8. Tests
 
-`tests/test_core.py` (grid, modes, basis check, covariates, the settings), `tests/test_api.py` (the add-on loaded by FluoViz's framework; `/defaults`,
-`/check`; with `FLUOVIZ_MBLFPLUS_ENGINE`, a quick MvtBLF+ fit with the absorbance and a treatment covariate that removes 60 % of one class, and a BFP fit),
-`tests/e2e/flow_mblfplus.py` (the page in a browser).
+`tests/test_core.py` (grid, modes, basis check, covariates, the settings, what sets the interval, the slack verdict, sizes, correlation, h and the
+component images on a fit with made-up draws (`tests/fakefit.py`, with a made-up leave-one-out), the report of a failed fit, stopping the engine, the methods;
+1.1.0 items 11 to 13: the `loo` option, the package's LOO run by `engine_job.leave_one_out` on made-up draws, the LOO variables, chains on different
+solutions, classes matched across seeds, the feasible shear, the scan request and its plan, the choice and its checklist), `tests/test_api.py`
+(the add-on loaded by FluoViz's framework; `/defaults` with `recommended`, `/check` with its suggestion; without Stan, a whole fit job on made-up draws
+with every route and export, a failed fit, cancelling the fits; a scan of 8 fake fits saved as its own result, its refusals, the LOO variables of a fit and a fit
+without LOO; with `FLUOVIZ_MBLFPLUS_ENGINE`, a quick MvtBLF+ fit with the absorbance and a treatment covariate that removes 60 % of one class (with its LOO),
+a BFP fit, and a tiny real scan of MvtBLF+ with 1 and 2 classes), `tests/test_kind_mblfplus.py` (items 14 to 17 without Stan, on made-up draws whose scores
+are drawn given the data, `fake_fit(consistent=True)`: the frozen model and its size, the scorer equal to the package's `score_posterior` and `predict`, the
+tolerance rule, covariates not known, the typical rule, the applier's outputs, statuses and reasons, inspect, a damaged file and another grid refused),
+`tests/test_api_models.py` (through FluoViz's `/api/models` routes: save, apply to the training samples and to another project with and without metadata, the
+recipe's refusal of a sample without a spectrum, a stale result refused, an LDA on the scores saved and applied, the left-out samples, the prediction of the
+absorbance, a fit with `partial`; with Stan, a quick fit saved and applied and a partial fit), `tests/e2e/flow_mblfplus.py` (the page in a browser, with a tiny
+scan and "Fit this one", saving the model and applying it on the Saved models page; since the page in steps, every step and tab at 1300 px and
+600 px, the domain with a narrower emission range, the basis preview, the predictions both ways and the samples not in the fit in step 7, the checks in
+their tabs, and the convergence of the saved model read in the words of the fit's own verdict). `tests/test_domain_api.py` (1.1.0, the page in steps: the
+new request fields, `/domain` against `/check` with and without ranges, the limit of the basis, the minimum coverage, `/basis-preview`),
+`tests/test_help_mblfplus.py` (every bold label of `docs/ui.md` on the page, every interface word of the guide in it, the nine steps in the stepper, the
+contract and the guide) and `tests/test_caveats_mblfplus.py` (every chart and picture of a result carries the caveats).
+
+1.1.0 items 19, 23 and 25: `tests/test_phase4_core.py` (the tensor basis is the eigenbasis of the separable kernel, its cap, a denser grid, a fit on it
+frozen and scored; the codings of a category, new samples coded like the training samples with the reason for an unknown level, the effects and contrasts
+on made-up draws, a saved model coding the levels; the congruence, pairing, verdicts and grids of `core/compare.py`) and `tests/test_phase4_api.py`
+(`/defaults` and `/check` with categories and bases; a BFP fit with a category and the tensor basis, `/contrast`, the exports and methods; `/compare` with a
+PARAFAC model fitted through FluoViz's API and with the OpenFluor export pasted back; MvtBLF+ surfaces; a saved model applied to samples with an unknown
+level; a scan that carries the categories and the basis; with Stan, the same BFP fit compared with PARAFAC and exported to OpenFluor). The browser flow
+checks a category chosen, the tensor basis, the comparison panel and the level contrast.
 
     FLUOVIZ_MBLFPLUS_ENGINE=<env> bash <FluoViz>/scripts/run_tests.sh <this folder>/tests -q -p no:cacheprovider

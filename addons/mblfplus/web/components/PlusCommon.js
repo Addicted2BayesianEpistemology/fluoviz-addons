@@ -1,6 +1,9 @@
 // Shared pieces of the page Non-negative latent classes: arrays of the server as the charts want them, the number card / verdict / titled block (the `common` add-on), a
-// spectrum with its 90 % band, and one number with its interval.
+// spectrum with its 90 % band, one number with its interval, and what steps 6 to 9 show without a model (PlusGate) or with an outdated one (PlusStaleNote).
 import { computed } from 'vue';
+import { Icon } from '/static/js/icons.js';
+import { Callout } from '/static/js/components/Common.js';
+import { P, jobs, goStep, hasModel } from './PlusState.js';
 import { PlotlyChart, ChartCard } from '/static/js/plot.js';
 import { tokens, themeState, withAlpha } from '/static/js/theme.js';
 import { fmt } from '/static/js/util.js';
@@ -88,13 +91,14 @@ export const PlusBands = {
   name: 'PlusBands',
   components: { PlotlyChart, ChartCard },
   props: { items: { type: Array, required: true }, title: String, help: String, xTitle: { type: String, default: 'Wavelength (nm)' }, yTitle: { type: String, default: '' },
-    height: { type: Number, default: 260 }, legend: { type: Boolean, default: true }, filename: String },
+    height: { type: Number, default: 260 }, legend: { type: Boolean, default: true }, filename: String, caveats: { type: Array, default: null },
+    exportCaveats: { type: Array, default: null }, rangemode: { type: String, default: 'tozero' } },
   setup(props) {
     const traces = computed(() => { themeState.version; return bandTraces(props.items); });
-    const layout = computed(() => ({ xaxis: { title: { text: props.xTitle } }, yaxis: { title: { text: props.yTitle }, rangemode: 'tozero' }, margin: { t: 10, r: 10 }, showlegend: props.legend, legend: { orientation: 'h', y: -0.32, yanchor: 'top' } }));
+    const layout = computed(() => ({ xaxis: { title: { text: props.xTitle } }, yaxis: { title: { text: props.yTitle }, rangemode: props.rangemode }, margin: { t: 10, r: 10 }, showlegend: props.legend, legend: { orientation: 'h', y: -0.32, yanchor: 'top' } }));
     return { traces, layout };
   },
-  template: `<ChartCard :title="title" :help="help" :data="traces" :filename="filename" flat><PlotlyChart :data="traces" :layout="layout" :height="height"/></ChartCard>`,
+  template: `<ChartCard :title="title" :help="help" :data="traces" :filename="filename" :caveats="caveats" :export-caveats="exportCaveats" flat><PlotlyChart :data="traces" :layout="layout" :height="height"/></ChartCard>`,
 };
 
 /** One share with its 90 % interval, as a small horizontal bar ({q05, median, q95} in [0, 1]). */
@@ -107,4 +111,36 @@ export const PlusInterval = {
     <span class="track"><span class="range" :style="{ left: w(value.q05), width: 'calc(' + w(value.q95) + ' - ' + w(value.q05) + ')' }"></span><span class="dot" :style="{ left: w(value.median) }"></span></span>
     <span class="v">{{ (100 * value.median).toFixed(0) }} %</span>
   </span>`,
+};
+
+// ---------------------------------------------------------------- what steps 6 to 9 show while there is no model, and the note of an outdated model
+
+/** Steps 6 to 9 without an open model: what is missing and where to get it. */
+export const PlusGate = {
+  name: 'PlusGate',
+  components: { Icon, Callout },
+  setup() {
+    return { P, fitting: computed(() => jobs.fit.state.running), ready: computed(() => hasModel()), goStep };
+  },
+  template: `
+  <div data-mblfplus-gate v-if="!ready">
+    <div class="fp-empty" v-if="!P.resBusy && !P.resError" data-mblfplus-noresult>
+      <p v-if="fitting"><b>The model is being fitted.</b> The results appear here when it is done.</p>
+      <p v-else>No model has been fitted yet. Choose the settings in steps 1 to 4 and press <b>Fit the model</b> in step 5, or open a model in the bar above.</p>
+      <div class="row" style="justify-content:center"><button type="button" class="btn" data-mblfplus-gate-go @click="goStep(5)"><Icon name="arrow-left" size="15"/>Go to step 5 · Fit</button></div>
+    </div>
+    <div class="fp-wait muted" v-else-if="P.resBusy">Opening the model …</div>
+    <Callout kind="critical" v-else-if="P.resError" data-mblfplus-result-error><b>This model could not be opened.</b> {{ P.resError }}</Callout>
+  </div>`,
+};
+
+/** The model shown was fitted on other data: say what changed and what to do. */
+export const PlusStaleNote = {
+  name: 'PlusStaleNote',
+  components: { Icon },
+  setup() {
+    const stale = computed(() => (P.res ? P.res.result.stale || [] : []));
+    return { P, stale };
+  },
+  template: `<div class="callout warning" v-if="stale.length" data-mblfplus-stale><Icon name="exclamation-triangle"/><div class="grow"><b>The data changed since this model was fitted<template v-if="P.resStale"> ({{ P.resStale }})</template>.</b> What is stored can still be looked at, but a saved model cannot be made from it; use <b>Fit again with the same settings</b> in the bar above for the current data.</div></div>`,
 };

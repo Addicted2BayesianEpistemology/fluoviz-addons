@@ -35,7 +35,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SKIP_DIRS = {"__pycache__", "tests", ".pytest_cache", ".git", "node_modules"}
 SKIP_SUFFIXES = {".pyc", ".pyo", ".orig", ".rej", ".swp", ".DS_Store"}
-SKIP_FILES = {"PROMPT.md"}                       # the long implementation briefs stay in the repository, they are not part of the add-on
+SKIP_FILES = {"PROMPT.md", "REVIEW.md"}           # the long implementation briefs and reviews stay in the repository, they are not part of the add-on
 FIXED_TIME = (2026, 1, 1, 0, 0, 0)                  # the same files give the same zip (and the same sha256)
 
 

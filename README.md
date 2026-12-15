@@ -41,6 +41,10 @@ The Install button always reads `https://github.com/<owner>/fluoviz-addons/relea
 
 | add-ons release | for FluoViz | versions |
 |---|---|---|
+| v1.7.0 | 1.3.2 or newer | common 1.0.4, autoencoders 1.2.1, som 1.1.1, mblf 1.2.1, mblfplus 1.1.0 (mblfplus: the page in nine steps with the domain and the basis (GP or tensor product) as steps of their own; how many classes and which model, by leave-one-out; saved models applied to new samples; samples not in the fit; the absorbance predicted from the EEM; samples without the absorbance; category covariates; comparison with PARAFAC and the OpenFluor file; class sizes, correlation, the slack verdict and the deviation h; every export with its notes, a methods paragraph; FluoViz 1.3.4 explains its three new caveats. common: the space after a verdict's title in every add-on) |
+| v1.7.0 (kept from v1.4.0) | 1.3.0–1.3.1 | common 1.0.2, autoencoders 1.2.0, som 1.1.0, mblf 1.2.0 |
+| v1.7.0 (kept from v1.3.0) | 1.2.x | common 1.0.1, autoencoders 1.1.2, som 1.0.2, mblf 1.1.0 |
+| v1.7.0 (kept from v1.1.0) | 1.1.x | common 1.0.0, autoencoders 1.1.0, som 1.0.0 |
 | v1.6.0 | 1.3.2 or newer | common 1.0.3, autoencoders 1.2.1, som 1.1.1, mblf 1.2.1, mblfplus 1.0.0 (new: non-negative latent classes, MvtBLF+ and BFP; FluoViz 1.3.3 explains its two caveats on the help page, 1.3.2 shows them as plain notes) |
 | v1.6.0 (kept from v1.4.0) | 1.3.0–1.3.1 | common 1.0.2, autoencoders 1.2.0, som 1.1.0, mblf 1.2.0 |
 | v1.6.0 (kept from v1.3.0) | 1.2.x | common 1.0.1, autoencoders 1.1.2, som 1.0.2, mblf 1.1.0 |

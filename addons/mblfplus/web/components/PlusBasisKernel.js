@@ -8,6 +8,7 @@ import { Field, NumField, Seg } from '/static/js/components/Common.js';
 import { toast } from '/static/js/store.js';
 import { P } from './PlusState.js';
 import { num, pct } from './PlusCommon.js';
+import { PlusBasisViews } from './PlusBasisViews.js';
 
 const MODES = {
   fluorescence: { title: 'Fluorescence (EEM)', kernel: 'kernel', lengths: 'lengths', count: 'n_basis', cap: 'max_basis', energy: 'energy', ls: ['em_lengthscale', 'ex_lengthscale'] },
@@ -87,6 +88,7 @@ export const PlusBasisSettings = {
 
 export const PlusBasisChosen = {
   name: 'PlusBasisChosen',
+  components: { PlusBasisViews },
   props: { ans: { type: Object, default: null } },
   setup(props) {
     const rows = computed(() => Object.keys(MODES).map((n) => ({ name: n, title: MODES[n].title, ch: modeChoice(props.ans, n),
@@ -112,6 +114,7 @@ export const PlusBasisChosen = {
         <tbody><tr v-for="c in cands(r.ch)" :key="c.kernel" :class="{ ok: c.kernel === r.ch.kernel }"><td>{{ SHORT[c.kernel] || c.kernel }}</td><td>{{ lsTxt(c.lengths) }}</td><td>{{ c.delta === 0 ? 'the best' : num(c.delta, 3) }}</td></tr></tbody>
       </table></div>
       <p class="muted small" v-for="t in r.ch.notes || []" :key="t">{{ t }}</p>
+      <PlusBasisViews :name="r.name" :ch="r.ch"/>
       <div v-if="r.ch.kernel_source === 'chosen' || r.ch.lengths_source === 'fitted'"><button type="button" class="btn sm quiet" :data-mblfplus-keep="r.name" @click="keepChosen(r.name, r.ch)">Keep these as given values</button></div>
     </div>
   </div>`,

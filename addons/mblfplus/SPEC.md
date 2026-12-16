@@ -60,6 +60,14 @@ The numerics are the packages `mblfplus` and `bfp` (the simplified implementatio
     both); the denominator is the trace of `W^1/2 K W^1/2` (`sum w_j k(0)`, all `r` directions), not the sum of the eigenvalues computed. The paper
     says the rule controls the prior approximation error on the points, not the posterior error of a prediction; the help says it too. `max_basis` still
     caps it (`source: cap`, with `needed`), and the one-click raise is unchanged. A test draws `h = B_r z` and checks the theorem numerically.
+  * **The views** (`gpchoice.views`, in `/basis-preview` `views`, drawn by `web/components/PlusBasisViews.js` under What the data chose; the candidates from `/check`): to judge
+    the choice by eye, per measurement: the log-likelihood of every candidate against the best; the empirical semivariogram of the samples along every axis
+    (FluoViz's `hyper.empirical_variogram` given `[Y; -Y]`, whose mean is zero, so the samples stay uncentred like the likelihood) with `s2 + a (1 - k(h / length))` of
+    every fitted candidate; 3 draws `sqrt(a) B z` of the fitted process in the basis used (seed 0) next to the smallest, a middle and the largest sample; the share of the
+    prior variance left out against the number of functions (`ModeInfo.spectrum`, kept for the page, not saved with a fit) with delta and the noise level `s2 / a`; every
+    sample's RMS residual after the least-squares fit of the basis on its observed points over `s sqrt((m - n) / m)`. A given kernel with given length-scales still has
+    its amplitude and noise fitted (one evaluation), so the views and the noise check follow every override. Tests: `test_the_views_of_the_choice` (the semivariogram by
+    hand, the draws' scale, the rule on the curve, the residual of a sample in the span of the basis and of one with noise) and `test_the_views_follow_every_override`.
   * **The truncation error against the noise** (`gpchoice.noise_check`; a check, never applied by itself). The same theorem gives the absolute prior
     expected squared error per point, `alpha sum_{j>p} xi_j` (the weights sum to one). With `alpha` estimated by the fitted amplitude `a` and the noise by
     the fitted `s2`, `choice.noise` = `{error_sd, noise_sd, above_noise, delta_noise}`, `delta_noise` = `s2 / a` rounded down to one significant figure
@@ -336,7 +344,8 @@ n_pixels_grid, n_domain, n_em, n_ex, em_kept, ex_kept, n_points, limit, limits: 
 model); `problem` says in words when the points are over the limit of the basis or fewer than 20; `absorbance` = `{available, n, wl, mean, wl_full,
 wl_step, range, from_excitation, n_kept, kept, problem}` or null. `POST /basis-preview?n=6` (1 to 12; same prepared data and cache as `/check`):
 `{modes: [{name, two_d, axes, n_basis, captured, lengthscales, basis, functions, share, at_cap}]}`, the first `n` basis functions of every measurement
-(images `(n_ex, n_em)` on the kept grid for the EEM, curves for the absorbance) with the share of the prior variance each carries.
+(images `(n_ex, n_em)` on the kept grid for the EEM, curves for the absorbance) with the share of the prior variance each carries; 1.2.0 adds `views` (see the
+basis section and `docs/api.md`).
 
 ## 6b. Saved models, left-out samples, prediction between modes, samples without the absorbance (1.1.0, review items 14 to 17)
 

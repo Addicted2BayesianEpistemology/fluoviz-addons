@@ -107,6 +107,23 @@ def seg(ch, selector, label):
     return ch.eval(f"(() => {{ const b = [...document.querySelectorAll('{selector} button')].find((x) => x.textContent.trim().startsWith({label!r})); if (b) b.click(); return !!b; }})()")
 
 
+VIEW_LABELS = {"kernels": "Kernels", "variogram": "Semivariogram", "draws": "Draws", "truncation": "Truncation", "residuals": "Residuals"}
+
+
+def views_drawn(ch, mode: str) -> list:
+    """Show every view of the basis of ``mode`` under What the data chose; the views whose chart (or EEM pictures) did not appear."""
+    missing = []
+    for v, label in VIEW_LABELS.items():
+        seg(ch, f'[data-mblfplus-view-pick="{mode}"]', label)
+        sel = f'[data-mblfplus-view="{mode}:{v}"]'
+        try:
+            ch.wait(f"(() => {{ const e = document.querySelector('{sel}'); return !!e && (!!e.querySelector('.main-svg') || e.querySelectorAll('canvas, svg').length > 0); }})()", 30, f"the view {v}")
+        except Exception:                                                        # noqa: BLE001 - reported as missing
+            missing.append(v)
+    seg(ch, f'[data-mblfplus-view-pick="{mode}"]', "Kernels")
+    return missing
+
+
 def switch(ch, selector):
     ch.eval(f"(() => {{ const s = document.querySelector('{selector}'); const i = s.querySelector('input') || s; i.click(); return true; }})()")
 
@@ -205,6 +222,27 @@ def main() -> int:
             ch.wait("document.querySelector('[data-mblfplus-chosen=\"fluorescence\"]') && document.querySelector('[data-mblfplus-chosen=\"absorbance\"]')", 90, "what the data chose")
             check(ch.count('[data-mblfplus-candidates="fluorescence"] tbody tr') == 4, "the four candidate kernels of the EEM")
             check("fits the data best" in ch.text('[data-mblfplus-chosen="fluorescence"]'), "the sentence of the choice")
+            # the views that let a person judge the choice: every one draws, for the EEM and for the absorbance
+            ch.wait("document.querySelector('[data-mblfplus-view-pick=\"fluorescence\"]') && document.querySelector('[data-mblfplus-view-pick=\"absorbance\"]')", 60, "the views of the basis")
+            for mode in ("fluorescence", "absorbance"):
+                miss = views_drawn(ch, mode)
+                check(not miss, f"every view of the {mode} basis draws ({miss})")
+            seg(ch, '[data-mblfplus-view-pick="fluorescence"]', "Draws")
+            ch.wait("document.querySelectorAll('[data-mblfplus-views=\"fluorescence\"] .mblfplus-parts > div').length === 6", 30, "the draws and the samples of the EEM")
+            check(ch.count('[data-mblfplus-views="fluorescence"] .mblfplus-parts > div') == 6, "three samples and three draws of the EEM")
+            shot(ch, "03-views-draws")
+            seg(ch, '[data-mblfplus-view-pick="absorbance"]', "Truncation")
+            time.sleep(0.8)
+            v = js_state(ch, "const a = m.P.preview.ans.modes.find((x) => x.name === 'absorbance').views; return [a.n, a.delta, a.delta_noise, a.semivariogram[0].curves.length];")
+            check(v[0] >= 2 and abs(v[1] - 0.001) < 1e-9 and v[2] < v[1] and v[3] == 4, f"the truncation view of the absorbance: functions, delta, the noise level, four kernel curves ({v})")
+            shot(ch, "03-views-truncation")
+            for label, name in (("Semivariogram", "variogram"), ("Kernels", "kernels"), ("Residuals", "residuals"), ("Draws", "draws")):
+                seg(ch, '[data-mblfplus-view-pick="absorbance"]', label)
+                time.sleep(1.0)
+                shot(ch, f"03-views-abs-{name}")
+            seg(ch, '[data-mblfplus-view-pick="fluorescence"]', "Semivariogram")
+            time.sleep(1.0)
+            shot(ch, "03-views-eem-variogram")
             check(ch.count("[data-mblfplus-kernel]") == 2 and ch.count("[data-mblfplus-lengths]") == 2 and ch.count("[data-mblfplus-count]") == 2 and ch.count("[data-mblfplus-delta]") == 2,
                   "a kernel, length-scales and a number of functions for each measurement, and delta")
             # the absorbance of the test data is so clean that 0.1 % of its prior variance is more than its noise: the page offers a smaller share, by one click
@@ -227,6 +265,16 @@ def main() -> int:
             got = js_state(ch, "const b = m.requestBody().input.basis; return [b.kernel, b.n_basis];")
             check(got == ["exp", chosen[2]], f"a given kernel and number of functions go into the request ({got})")
             ch.wait("(() => { const t = document.querySelector('[data-mblfplus-chosen=\"fluorescence\"]'); return !!t && t.textContent.includes('Exponential') && t.textContent.includes('given'); })()", 90, "the check with the given basis")
+            follow = None
+            for _ in range(300):
+                follow = js_state(ch, "const a = m.P.preview.ans; if (!a) return null; const v = a.modes.find((x) => x.name === 'fluorescence').views; return v ? [v.n, v.semivariogram[0].curves.map((c) => c.kernel)] : null;")
+                if follow and follow[0] == chosen[2] and follow[1] == ["exp"]:
+                    break
+                time.sleep(0.3)
+            check(follow == [chosen[2], ["exp"]], f"the views follow the given kernel and number of functions ({follow})")
+            seg(ch, '[data-mblfplus-view-pick="fluorescence"]', "Kernels")
+            time.sleep(0.3)
+            check("Only the Exponential kernel was fitted" in ch.text('[data-mblfplus-views="fluorescence"]'), "with a given kernel the kernels view says only that one was fitted")
             shot(ch, "03a-given")
             ch.click("[data-mblfplus-basis-reset]")
             time.sleep(0.4)

@@ -29,7 +29,11 @@ bases with.  What is added here is what those do not do:
 
 The basis is then fitted to the same data that the model is fitted to (an empirical-Bayes choice; the paper's simulations estimate the squared-exponential parameters by
 the marginal likelihood of the training curves).  Every choice can be given instead (``kernel``, ``lengths``, ``n_basis`` of the request), and with few samples the defaults
-are used (``MIN_SAMPLES``).
+are used (``MIN_SAMPLES``).  A given kernel with given length-scales still has its amplitude and noise fitted (one evaluation), so that the views and the noise check work.
+
+``views`` gives the page what it needs to judge the choice by eye (``/basis-preview``): the empirical semivariogram of the samples along every axis with the curve of every
+candidate, draws of the fitted process in the chosen (truncated) basis next to real samples, the share of the prior variance left out against the number of functions
+with the rule and the noise threshold, and the residual of every sample in the basis against the noise.
 """
 from __future__ import annotations
 
@@ -41,8 +45,8 @@ from scipy.optimize import minimize
 
 from fluoviz.analysis.fpca.domain import Domain
 from fluoviz.analysis.fpca.gp import axis_kl, kl_eigen
-from fluoviz.analysis.fpca.hyper import variogram_estimate
-from fluoviz.analysis.fpca.kernels import KERNELS, kernel_points
+from fluoviz.analysis.fpca.hyper import empirical_variogram, variogram_estimate
+from fluoviz.analysis.fpca.kernels import KERNELS, corr, kernel_points
 
 CANDIDATES = tuple(KERNELS)          # se, matern52, matern32, exp (FluoViz's names)
 KERNEL_WORDS = dict(KERNELS)
@@ -169,8 +173,6 @@ def choose(Y: np.ndarray, axes: list, index: np.ndarray, *, kernel: str = "auto"
     out = {"kernel": default_kernel if kernel == "auto" else kernel, "lengths": [float(x) for x in (lengths if lengths is not None else default_lengths)],
            "kernel_source": "given" if kernel != "auto" else "default", "lengths_source": "given" if lengths is not None else "default", "candidates": [],
            "n_samples": 0, "n_points": 0, "left_out": 0, "notes": []}
-    if kernel != "auto" and lengths is not None:
-        return out
     Y = np.asarray(Y, float)
     have = np.isfinite(Y).sum(axis=1) >= 3
     if have.sum() < MIN_SAMPLES:
@@ -257,7 +259,7 @@ def kl_points(axes: list, index: np.ndarray, weights: np.ndarray, kind: str, len
     tr = truncation(lam, float(dom.w.sum()), energy, cap, n_basis)
     B = np.empty((dom.m, tr["n"]))
     B[order] = Phi[:, : tr["n"]] * np.sqrt(lam[: tr["n"]])[None, :]
-    return _signs(B), tr
+    return _signs(B), dict(tr, spectrum=np.cumsum(lam) / float(dom.w.sum()))
 
 
 def axis_functions(x: np.ndarray, kind: str, length: float) -> tuple[np.ndarray, np.ndarray]:
@@ -319,3 +321,77 @@ def choice_text(name: str, ch: dict) -> str:
         s += (f" What they leave out is about {nc['error_sd']:.2g} per point, more than the noise the data show ({nc['noise_sd']:.2g}): a share left out of "
               f"{100 * nc['delta_noise']:.2g} % would bring it down to the noise.")
     return s
+
+
+# ----------------------------------------------------------------------------- what the page shows to judge the choice
+N_DRAWS = 3                          # draws of the fitted process shown
+N_SHOWN = 3                          # real samples shown next to them (the smallest, the median and the largest by size)
+N_CURVE = 60                         # points of every model semivariogram
+
+
+def semivariogram(Y: np.ndarray, axes: list, index: np.ndarray, ch: dict) -> list:
+    """Per axis the empirical semivariogram of the samples ``Y`` ``(N, M)`` as they are (FluoViz's ``hyper.empirical_variogram``, which centres its input: given ``[Y; -Y]``,
+    whose mean is zero, it leaves the samples as they are, like the likelihood), and for every candidate the semivariogram of its fitted process,
+    ``s2 + a (1 - k(h / length))``: ``[{axis, lags, gamma, h, curves: [{kernel, gamma}]}]``."""
+    dom, order = points_domain(axes, index)
+    Yd = np.asarray(Y, float)[:, order]
+    vg = empirical_variogram(np.vstack([Yd, -Yd]), dom)
+    out = []
+    for a, v in enumerate(vg):
+        top = float(v["lags"].max()) if v["lags"].size else float(dom.extent()[a])
+        h = np.linspace(0.0, top, N_CURVE)
+        curves = []
+        for c in ch.get("candidates") or []:
+            if c.get("amplitude") is None or c.get("noise_variance") is None:
+                continue
+            g = c["noise_variance"] + c["amplitude"] * (1.0 - corr(c["kernel"], h / float(c["lengths"][a])))
+            g[0] = 0.0                                                                    # a semivariogram is zero at distance zero; the noise is its jump just after
+            curves.append({"kernel": c["kernel"], "gamma": g})
+        out.append({"axis": v["axis"], "lags": v["lags"], "gamma": v["gamma"], "h": h, "curves": curves})
+    return out
+
+
+def residuals(Y: np.ndarray, B: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The root mean square of every sample's residual after the least-squares fit of the basis ``B`` ``(M, n)`` on its observed points, and the number of those points."""
+    rms, cnt = np.full(Y.shape[0], np.nan), np.zeros(Y.shape[0], int)
+    for i, y in enumerate(np.asarray(Y, float)):
+        ok = np.isfinite(y)
+        cnt[i] = int(ok.sum())
+        if cnt[i] <= B.shape[1]:
+            continue
+        c, *_ = np.linalg.lstsq(B[ok], y[ok], rcond=None)
+        rms[i] = float(np.sqrt(np.mean((y[ok] - B[ok] @ c) ** 2)))
+    return rms, cnt
+
+
+def views(Y: np.ndarray, B: np.ndarray, axes: list, index: np.ndarray, ch: dict, spectrum, ids: list, seed: int = 0) -> dict:
+    """What the page draws for one measurement: the samples ``Y`` ``(N, M)`` in their units, the basis ``B`` ``(M, n)`` of the unit kernel, the choice ``ch`` (with its
+    truncation and noise check), ``spectrum`` the cumulative share of the prior variance of the eigenvalues (None for a model of an older version).
+
+    Returns ``{semivariogram, draws (k, M), samples (k, M), sample_ids, cumulative, n, cap?, delta, delta_noise, rms, expected, noise_sd, ids}``.  The draws are
+    ``sqrt(a) B z`` with the fitted amplitude ``a``: the process the likelihood compared with the data, in the basis the model will use (the classes are exponentials of
+    such sums with their own weights)."""
+    Y = np.asarray(Y, float)
+    B = np.asarray(B, float)
+    tr = ch.get("truncation") or {}
+    a, s2 = ch.get("amplitude"), ch.get("noise_variance")
+    out = {"n": int(B.shape[1]), "delta": tr.get("delta"), "delta_noise": (ch.get("noise") or {}).get("delta_noise"), "rule": tr.get("rule"),
+           "source": tr.get("source"), "ids": list(ids)}
+    out["semivariogram"] = semivariogram(Y, axes, index, ch) if Y.shape[0] >= 2 else []
+    scale = float(np.sqrt(a)) if a and a > 0 else float(np.sqrt(np.nanmean(Y ** 2)))
+    z = np.random.default_rng(seed).standard_normal((B.shape[1], N_DRAWS))
+    out["draws"] = (scale * (B @ z)).T
+    size = np.sqrt(np.nanmean(Y ** 2, axis=1))
+    ok = np.flatnonzero(np.isfinite(size))
+    pick = ok[np.argsort(size[ok])][np.unique(np.round(np.linspace(0, ok.size - 1, min(N_SHOWN, ok.size))).astype(int))] if ok.size else np.array([], int)
+    out["samples"], out["sample_ids"] = Y[pick], [ids[i] for i in pick]
+    if spectrum is not None:
+        cum = np.asarray(spectrum, float)
+        k = int(min(cum.size, max(2 * out["n"], int(tr.get("needed") or 0) + 5, 30)))
+        out["cumulative"] = cum[:k]
+    rms, cnt = residuals(Y, B)
+    noise = float(np.sqrt(s2)) if s2 is not None and s2 >= 0 else None
+    out["rms"] = rms
+    out["noise_sd"] = noise
+    out["expected"] = (noise * np.sqrt(np.maximum(cnt - B.shape[1], 0) / np.maximum(cnt, 1))) if noise is not None else None
+    return out

@@ -59,6 +59,7 @@ class ModeInfo:
     needed: int = 0                    # the functions that would keep the share of the prior variance asked for (more than n_basis when the cap stopped the basis)
     basis_kind: str = "gp"             # gp | tensor (the EEM; the absorbance always has the GP basis)
     choice: dict = field(default_factory=dict)   # 1.2.0: what was chosen and how (``gpchoice.choose`` and ``gpchoice.truncation``); {} for a model of an older version
+    spectrum: np.ndarray | None = None           # 1.2.0: the cumulative share of the prior variance of the eigenvalues (for the page; not saved with a fit)
 
     def embed(self, values: np.ndarray) -> np.ndarray:
         """Values at the points ``(..., M)`` -> the kept grid ``(..., n_em, n_ex)`` (NaN where there is no point) | ``(..., n_wl)``."""
@@ -373,6 +374,7 @@ class TensorBasis:
         ev = np.asarray(ev, float)
         self.eigenvalues = ev[ev > self.eigen_tol * ev[0]] if ev.size and ev[0] > 0 else ev[:1]
         self.truncation = G.truncation(self.eigenvalues, total, self.energy, self.max_basis, self.n_requested)
+        self.spectrum = np.cumsum(self.eigenvalues) / float(total)
         self.n_basis = int(self.truncation["n"])
         self.captured_energy = float(self.truncation["captured"])
 
@@ -440,12 +442,13 @@ def eem_mode(Y: np.ndarray, em: np.ndarray, ex: np.ndarray, gi: tuple, units: st
     if kind == "tensor":
         b = TensorBasis(em[ke], ex[kx], ls, basis["energy"], basis["max_basis"], kernel=kern, n_basis=basis.get("n_basis"))
         B = b.on_domain(index, m.weights)
-        tr = b.truncation
+        tr, spec = b.truncation, b.spectrum
     else:
         B, tr = G.kl_points([em[ke], ex[kx]], index, m.weights, kern, ls, basis["energy"], int(basis["max_basis"]), basis.get("n_basis"))
+        spec = tr.pop("spectrum")
     m.set_basis(B)
     info = ModeInfo("fluorescence", [em[ke], ex[kx]], index, units, [float(x) for x in ls], int(B.shape[1]), float(tr["captured"]), tr["source"] == "cap",
-                    int(tr["needed"]), kind, dict(ch, truncation=tr, noise=G.noise_check(ch, tr)))
+                    int(tr["needed"]), kind, dict(ch, truncation=tr, noise=G.noise_check(ch, tr)), spec)
     return m, info, has
 
 
@@ -464,9 +467,10 @@ def abs_mode(A: np.ndarray, wl: np.ndarray, grid: dict, basis: dict, rng: list) 
     ch = _basis_choice(data.T[has], [wl[k]], index, basis, "abs")
     ls = [float(x) for x in ch["lengths"]]
     B, tr = G.kl_points([wl[k]], index, m.weights, ch["kernel"], ls, basis.get("energy_abs", basis["energy"]), int(basis["max_basis_abs"]), basis.get("n_basis_abs"))
+    spec = tr.pop("spectrum")
     m.set_basis(B)
     info = ModeInfo("absorbance", [wl[k]], index, "absorbance", ls, int(B.shape[1]), float(tr["captured"]), tr["source"] == "cap", int(tr["needed"]), "gp",
-                    dict(ch, truncation=tr, noise=G.noise_check(ch, tr)))
+                    dict(ch, truncation=tr, noise=G.noise_check(ch, tr)), spec)
     return m, info, has
 
 

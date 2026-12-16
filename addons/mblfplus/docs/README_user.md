@@ -45,7 +45,9 @@ against what instruments usually give. The priors can be changed in step 4 when 
 has (regions cut out of some samples do no harm), and the number of functions is the fewest that leave out at most 0.1 % of the prior variance (the
 expected relative error of cutting the basis). *What the data chose* shows the choice, how much better the chosen kernel fits than the others, and a
 button that keeps it as given values; every choice can be given instead. With fewer than 4 samples the defaults are used. When what the basis leaves
-out is larger than the noise of the data (clean absorbance spectra often are), the page offers a smaller share for that measurement in one click.
+out is larger than the noise of the data (clean absorbance spectra often are), the page offers a smaller share for that measurement in one click. Five views under each measurement
+let you judge the choice by eye and follow every change you make: how well each kernel fits, the semivariogram of your samples against each kernel's curve, draws of
+the fitted process next to real samples, the share left out against the number of functions, and the residual of every sample against the noise.
 
 **Before fitting**, step 1 says how many samples enter, step 2 how many points, and step 3 whether the basis follows the narrowest bands (if it does not,
 give shorter length-scales or allow more functions); step 5 sums everything up in *What will be fitted*, with a button back to the step of every choice. The first fit asks to prepare the Stan engine (about 450 MB, once; when the add-on Multimodal latent factors already has it, it is used). When the basis stops at its largest

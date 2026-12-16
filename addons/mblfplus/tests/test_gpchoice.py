@@ -78,7 +78,8 @@ def test_samples_with_gaps_count_on_the_points_they_have():
 def test_every_choice_can_be_given_and_few_samples_take_the_defaults():
     Y, index = _draws("se", [40.0, 30.0], n=12)
     given = G.choose(Y, [EMG, EXG], index, kernel="exp", lengths=[22.0, 11.0], default_lengths=[30.0, 20.0])
-    assert (given["kernel"], given["lengths"], given["kernel_source"], given["lengths_source"], given["candidates"]) == ("exp", [22.0, 11.0], "given", "given", [])
+    assert (given["kernel"], given["lengths"], given["kernel_source"], given["lengths_source"]) == ("exp", [22.0, 11.0], "given", "given")
+    assert [(x["kernel"], x["lengths"]) for x in given["candidates"]] == [("exp", [22.0, 11.0])] and given["amplitude"] > 0     # its amplitude and noise still fitted
     k_only = G.choose(Y, [EMG, EXG], index, lengths=[40.0, 30.0], default_lengths=[30.0, 20.0])      # the kernel chosen at given length-scales
     assert k_only["kernel_source"] == "chosen" and k_only["lengths"] == [40.0, 30.0] and k_only["kernel"] == "se"
     few = G.choose(Y[:3], [EMG, EXG], index, default_lengths=[30.0, 20.0])
@@ -214,3 +215,61 @@ def test_check_offers_the_smaller_share(env):
     assert not [x for x in ck["suggest"] if x["key"] == "energy"]
     ck2 = decode(c.post(f"{BASE}/check", json={"input": {"absorbance": True, "basis": {"energy_abs": sg[0]["value"]}}}).json())
     assert not [x for x in ck2["suggest"] if x["key"] == "energy_abs"]
+
+
+def test_the_views_of_the_choice():
+    """What the page draws to judge the choice (``gpchoice.views``): the semivariogram is that of the samples as they are, with the curve of every fitted candidate starting at
+    its noise; the draws are the fitted process in the basis used; the share left out falls to delta at the number the rule gives; a sample in the span of the basis has
+    no residual, and white noise around such a sample has a residual close to the noise."""
+    Y, index = _draws("matern52", [50.0, 40.0], n=12, noise=0.02, seed=3)
+    ch = G.choose(Y, [EMG, EXG], index, default_lengths=[30.0, 20.0])
+    w = np.full(index.shape[0], 1.0 / index.shape[0])
+    B, tr = G.kl_points([EMG, EXG], index, w, ch["kernel"], ch["lengths"], 0.999, 200)
+    spec = tr.pop("spectrum")
+    ch = dict(ch, truncation=tr, noise=G.noise_check(ch, tr))
+    ids = [f"S{i}" for i in range(Y.shape[0])]
+    v = G.views(Y, B, [EMG, EXG], index, ch, spec, ids)
+    # the semivariogram: lag 1 along the emission by hand, uncentred
+    s0 = v["semivariogram"][0]
+    assert s0["axis"] == "emission" and [s["axis"] for s in v["semivariogram"]] == ["emission", "excitation"]
+    pos = {(int(i), int(j)): k for k, (i, j) in enumerate(index)}
+    d2 = [(Y[:, pos[(i + 1, j)]] - Y[:, pos[(i, j)]]) ** 2 for (i, j) in pos if (i + 1, j) in pos]
+    assert abs(s0["gamma"][0] - 0.5 * float(np.mean(d2))) < 1e-9 * s0["gamma"][0] and abs(s0["lags"][0] - 10.0) < 1e-9
+    assert {c["kernel"] for c in s0["curves"]} == set(G.CANDIDATES)
+    best = next(c for c in s0["curves"] if c["kernel"] == ch["kernel"])
+    assert best["gamma"][0] == 0.0 and abs(best["gamma"][1] - ch["noise_variance"]) < 0.2 * ch["amplitude"]
+    # the draws and the samples shown
+    assert np.shape(v["draws"]) == (G.N_DRAWS, index.shape[0]) and np.shape(v["samples"]) == (G.N_SHOWN, index.shape[0]) and len(v["sample_ids"]) == G.N_SHOWN
+    assert 0.3 < np.std(v["draws"]) / np.sqrt(ch["amplitude"]) < 3.0
+    # the truncation: the share left out at the number used is at most delta, one fewer leaves out more
+    left = 1.0 - np.asarray(v["cumulative"])
+    assert v["n"] == tr["n"] == tr["rule"] and left[v["n"] - 1] <= 0.001 + 1e-12 < left[v["n"] - 2]
+    # the residuals: zero for a sample in the span of the basis, about the noise for that sample plus noise
+    rng = np.random.default_rng(1)
+    inside = B @ rng.standard_normal(B.shape[1])
+    noisy = inside + 0.05 * rng.standard_normal(inside.size)
+    rms, cnt = G.residuals(np.vstack([inside, noisy]), B)
+    assert rms[0] < 1e-9 and 0.8 < rms[1] / (0.05 * np.sqrt((cnt[1] - B.shape[1]) / cnt[1])) < 1.2
+    assert np.all(np.isfinite(v["rms"])) and np.shape(v["expected"]) == (Y.shape[0],)
+
+
+def test_the_views_follow_every_override(env):
+    S, c = env
+    base = {"input": {"absorbance": True}}
+    a = decode(c.post(f"{BASE}/basis-preview?n=3", json=base).json())
+    v = {m["name"]: m["views"] for m in a["modes"]}
+    assert set(v) == {"fluorescence", "absorbance"}
+    for m in a["modes"]:
+        w = m["views"]
+        assert w["n"] == m["n_basis"] and len(w["draws"]) == 3 and len(w["samples"]) == 3 and len(w["rms"]) == len(w["ids"])
+        assert len(w["semivariogram"]) == (2 if m["two_d"] else 1) and len(w["semivariogram"][0]["curves"]) == 4
+        assert np.shape(w["draws"][0]) == np.shape(m["functions"][0])                     # an image on the kept grid (EEM) or a curve (absorbance)
+    given = {"input": {"absorbance": True, "basis": {"abs_kernel": "matern32", "abs_lengths": "given", "abs_lengthscale": 25, "n_basis_abs": 9, "energy": 0.99}}}
+    b = decode(c.post(f"{BASE}/basis-preview?n=3", json=given).json())
+    w = {m["name"]: m["views"] for m in b["modes"]}
+    assert w["absorbance"]["n"] == 9 and [x["kernel"] for x in w["absorbance"]["semivariogram"][0]["curves"]] == ["matern32"]
+    assert w["absorbance"]["source"] == "given" and w["absorbance"]["noise_sd"] > 0                 # a given kernel and length-scale still have their amplitude and noise fitted
+    assert w["fluorescence"]["delta"] == pytest.approx(0.01) and w["fluorescence"]["n"] < v["fluorescence"]["n"]
+    ck = decode(c.post(f"{BASE}/check", json=given).json())
+    ab = next(m for m in ck["modes"] if m["name"] == "absorbance")["choice"]
+    assert ab["kernel_source"] == "given" and ab["lengths_source"] == "given" and len(ab["candidates"]) == 1 and ab["amplitude"] > 0

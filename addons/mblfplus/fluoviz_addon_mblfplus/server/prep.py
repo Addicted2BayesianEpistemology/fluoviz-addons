@@ -186,5 +186,18 @@ def basis_preview(p, cfg: Config, n: int = 6) -> dict:
         funcs = [_img(info.embed(B[:, j])) if two else info.embed(B[:, j]).astype(float) for j in range(k)]
         out.append({"name": info.name, "two_d": two, "axes": [np.asarray(a, float) for a in info.axes], "n_basis": int(B.shape[1]), "captured": float(info.captured),
                     "lengthscales": list(info.lengthscales), "basis": info.basis_kind, "functions": funcs, "share": share[:k].tolist(), "at_cap": bool(info.at_cap),
-                    "kernel": (info.choice or {}).get("kernel", "se")})
+                    "kernel": (info.choice or {}).get("kernel", "se"), "views": _views(m, info, prepared.ids, two)})
     return {"modes": out}
+
+
+def _views(m, info, ids: list, two: bool) -> dict:
+    """``gpchoice.views`` of a prepared mode, with the draws and the samples as images on the kept grid (EEM) or curves (absorbance)."""
+    from ..core import gpchoice as G
+    if not (info.choice or {}).get("kernel"):
+        return {}
+    Y = (np.asarray(m.data, float) * float(m.scale)).T                                    # the samples in their units (the model divides them by one number)
+    v = G.views(Y, np.asarray(m.basis, float), info.axes, info.index, info.choice, info.spectrum, list(ids))
+    shape = (lambda x: _img(info.embed(x))) if two else (lambda x: info.embed(x).astype(float))
+    v["draws"] = [shape(x) for x in v["draws"]]
+    v["samples"] = [shape(x) for x in v["samples"]]
+    return v

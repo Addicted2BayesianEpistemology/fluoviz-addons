@@ -185,5 +185,6 @@ def basis_preview(p, cfg: Config, n: int = 6) -> dict:
         share = var / var.sum() if var.sum() > 0 else var
         funcs = [_img(info.embed(B[:, j])) if two else info.embed(B[:, j]).astype(float) for j in range(k)]
         out.append({"name": info.name, "two_d": two, "axes": [np.asarray(a, float) for a in info.axes], "n_basis": int(B.shape[1]), "captured": float(info.captured),
-                    "lengthscales": list(info.lengthscales), "basis": info.basis_kind, "functions": funcs, "share": share[:k].tolist(), "at_cap": bool(info.at_cap)})
+                    "lengthscales": list(info.lengthscales), "basis": info.basis_kind, "functions": funcs, "share": share[:k].tolist(), "at_cap": bool(info.at_cap),
+                    "kernel": (info.choice or {}).get("kernel", "se")})
     return {"modes": out}

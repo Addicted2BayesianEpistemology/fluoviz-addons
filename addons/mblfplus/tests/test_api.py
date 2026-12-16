@@ -36,6 +36,10 @@ def test_defaults_and_check(env):
     assert ck["n_samples"] == 15                                                  # one sample has no absorbance spectrum
     assert [m["name"] for m in ck["modes"]] == ["fluorescence", "absorbance"]
     assert ["S03", "no absorbance spectrum"] in ck["dropped"]
+    assert ck["adequacy"][0]["adequate"], ck["adequacy"]                          # the EEM at the paper's 0.1 %
+    sg = {x["key"]: x["value"] for x in ck["suggest"]}                              # the clean absorbance needs a smaller share: offered, not applied
+    assert not ck["adequacy"][1]["adequate"] and "energy_abs" in sg
+    ck = c.post(f"{BASE}/check", json={"input": {"absorbance": True, "covariates": ["meta:dose"], "basis": {"energy_abs": sg["energy_abs"]}}}).json()
     assert all(a["adequate"] for a in ck["adequacy"]), ck["adequacy"]
     bad = c.post(f"{BASE}/check", json={"model": {"n_dark": 2}})
     assert bad.status_code == 400 and "Dark classes" in bad.json()["error"]["message"]
@@ -128,7 +132,7 @@ def test_manifest_and_framework_hooks(env):
     S, c, active = env
     from support import ADDON
     m = json.loads((ADDON / "manifest.json").read_text())
-    assert m["libraries_in_server"] is False and m["version"] == "1.1.0" and m["conda"] == {"all": []}
+    assert m["libraries_in_server"] is False and m["version"] == "1.2.0" and m["conda"] == {"all": []}
     import fluoviz_addon_mblfplus as addon
     assert addon.__version__ == m["version"]
     if active:
@@ -145,11 +149,17 @@ def test_defaults_recommend_a_request(env):
     assert rec["input"]["covariates"] == []
     assert set(d["noise_priors"]) == {"fluorescence", "absorbance"} and d["noise_priors"]["fluorescence"]["cv"]["default"] == 0.03
     assert d["bfp"]["slack_scale"]["default"] == 0.25 and d["bfp"]["emission_lengthscale"]["default"] is None and {"lkj_eta", "b_size", "nu"} <= set(d["priors"])
+    assert rec["input"]["basis"]["kernel"] == "auto" and rec["input"]["basis"]["lengths"] == "auto" and rec["input"]["basis"]["n_basis"] is None
+    auto = c.post(f"{BASE}/check", json=rec).json()                                            # 1.2.0: the kernel and length-scales chosen from the data
+    fa = next(m for m in auto["modes"] if m["name"] == "fluorescence")
+    assert fa["choice"]["kernel_source"] == "chosen" and fa["choice"]["truncation"]["source"] == "rule" and not fa["at_cap"]
+    rec = json.loads(json.dumps(rec))
+    rec["input"]["basis"].update(kernel="se", lengths="given")                                  # the length-scales of 1.1.0, given
     r = c.post(f"{BASE}/check", json=rec)
     assert r.status_code == 200, r.text
     ck = r.json()
     sg = [x for x in ck["suggest"] if x["key"] == "max_basis"]
-    assert sg and 60 < sg[0]["value"] <= d["safe_basis"], ck["suggest"]                       # the EEM basis stops at 60 functions on these data
+    assert sg and 60 < sg[0]["value"] <= d["safe_basis"], ck["suggest"]                       # with them the EEM basis stops at 60 functions on these data
     fl = next(m for m in ck["modes"] if m["name"] == "fluorescence")
     assert fl["at_cap"] and fl["needed"] == sg[0]["value"]
     raised = json.loads(json.dumps(rec))
@@ -172,7 +182,7 @@ def test_a_fit_without_stan_and_its_routes(env, fake_engine):
     res = c.get(f"{BASE}/{rid}").json()
     pl = decode(res["payload"])
     assert res["stale_words"] == "" and "fitted" not in pl and "component_images" not in pl
-    assert pl["sampler"]["keep"] == 100 and pl["versions"]["seed"] == 7 and pl["versions"]["addon"] == "1.1.0" and pl["versions"]["fluoviz"]
+    assert pl["sampler"]["keep"] == 100 and pl["versions"]["seed"] == 7 and pl["versions"]["addon"] == "1.2.0" and pl["versions"]["fluoviz"]
     assert pl["use"]["used"] == 2 and pl["classes"][2]["empty"] and pl["classes"][3]["mean_score"]["units"] == "absorbance"
     assert np.asarray(pl["correlation"]["mean"]).shape == (4, 4)
     assert all(a["n_basis"] > 0 and a["n_points"] > 0 for a in pl["adequacy"])

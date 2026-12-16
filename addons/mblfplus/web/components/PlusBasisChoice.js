@@ -4,7 +4,7 @@ import { computed } from 'vue';
 import { Seg } from '/static/js/components/Common.js';
 
 export const FPCA_WORDS = 'A basis from a functional PCA of the samples is not offered: the classes are the exponential of a smooth surface built from the basis, and data-driven '
-  + 'components are close to zero where the samples have little signal, so they would force every class to a floor there; they would also use the data twice (in the prior and in the likelihood).';
+  + 'components are close to zero where the samples have little signal, so they would force every class to a floor there; they would also take whole shapes from the data, where the Gaussian-process basis takes from them only a kernel and its length-scales (below).';
 
 export const PlusBasisChoice = {
   name: 'PlusBasisChoice',

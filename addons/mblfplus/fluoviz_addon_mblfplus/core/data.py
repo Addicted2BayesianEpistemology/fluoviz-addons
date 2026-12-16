@@ -5,8 +5,10 @@
   its range (default: the excitation range, where BFP links it to the excitation spectra).
 * **The scale.** The models work on the raw, non-negative scale (no centring: a class is a non-negative surface); each mode is divided by one number, the root mean square of its
   data (``FunctionalData.rescale``), which the measurement-error priors know (the floor of the absorbance is in absorbance units).
-* **The basis.** A Gaussian-process (squared-exponential) eigenbasis with the quadrature weights of the grid, anisotropic on the EEM (one length-scale per axis: the coordinates are
-  divided by them), as many functions as keep ``energy`` of the prior variance, at most ``max_basis``.  Whether it resolves the data down to the noise is checked
+* **The basis.** A Gaussian-process (Karhunen-Loeve) eigenbasis with the quadrature weights of the grid, a separable kernel with one length-scale per axis on the EEM.
+  Since 1.2.0 the kernel (squared exponential, Matern 5/2, Matern 3/2 or exponential) and its length-scales are chosen from the data by maximum marginal likelihood, every
+  sample on the points it has, and the number of functions is the smallest that keeps ``energy`` = 1 - delta of the prior variance (the truncation rule of the MvtBLF paper),
+  at most ``max_basis``; each choice can be given instead (``core/gpchoice.py``, which builds the bases with FluoViz's Functional PCA code).  Whether it resolves the data down to the noise is checked
   (``mblfplus.basis_adequacy``): a basis smoother than the narrowest band makes the residual look like proportional noise and inflates it.
   Or (``eem_basis = "tensor"``) the tensor-product basis of the same kernel: the eigenfunctions of the kernel along the emission and along the excitation, each on its whole kept
   axis (trapezoidal weights), multiplied in pairs, the pairs of largest prior variance first (on the full rectangle this is exactly the eigenbasis of the separable kernel),
@@ -56,6 +58,7 @@ class ModeInfo:
     at_cap: bool
     needed: int = 0                    # the functions that would keep the share of the prior variance asked for (more than n_basis when the cap stopped the basis)
     basis_kind: str = "gp"             # gp | tensor (the EEM; the absorbance always has the GP basis)
+    choice: dict = field(default_factory=dict)   # 1.2.0: what was chosen and how (``gpchoice.choose`` and ``gpchoice.truncation``); {} for a model of an older version
 
     def embed(self, values: np.ndarray) -> np.ndarray:
         """Values at the points ``(..., M)`` -> the kept grid ``(..., n_em, n_ex)`` (NaN where there is no point) | ``(..., n_wl)``."""
@@ -71,7 +74,19 @@ class ModeInfo:
     def public(self) -> dict:
         return {"name": self.name, "axes": [np.asarray(a, float).tolist() for a in self.axes], "units": self.units, "lengthscales": self.lengthscales,
                 "n_basis": self.n_basis, "captured": self.captured, "at_cap": self.at_cap, "n_points": int(self.index.shape[0]),
-                "needed": int(self.needed or self.n_basis), "basis": self.basis_kind}
+                "needed": int(self.needed or self.n_basis), "basis": self.basis_kind,
+                "choice": _plain(self.choice)}
+
+
+def _plain(v):
+    """Numbers and lists of a choice as plain Python (the payload is JSON)."""
+    if isinstance(v, dict):
+        return {k: _plain(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_plain(x) for x in v]
+    if isinstance(v, np.generic):
+        return v.item()
+    return v
 
 
 @dataclass
@@ -313,19 +328,14 @@ class Prepared:
                 "adequacy": self.adequacy}
 
 
-def _basis(coords: np.ndarray, weights: np.ndarray, lengthscales, energy: float, max_basis: int):
-    scaled = coords / np.asarray(lengthscales, float)[None, :]
-    b = mp.GPBasis("squared_exponential", n_basis=int(max_basis), energy=float(energy), weights=weights, lengthscale=1.0).fit(scaled)
-    return b.evaluate(scaled), b
-
-
-def needed_functions(b, energy: float) -> int:
-    """The number of functions of a fitted ``GPBasis`` that keep ``energy`` of the prior variance (whatever its cap was)."""
-    ev = np.asarray(b.eigenvalues, float)
-    if not ev.size or ev.sum() <= 0:
-        return int(b.n_basis)
-    usable = int(np.sum(ev > b.eigen_tol * ev[0]))
-    return int(min(np.searchsorted(np.cumsum(ev) / ev.sum(), float(energy) - 1e-12) + 1, usable))
+def _basis_choice(Y, axes, index, basis: dict, mode: str) -> dict:
+    """The kernel and its length-scales of a mode (``gpchoice.choose``) from the request's ``basis`` (``mode``: ``eem`` | ``abs``)."""
+    from . import gpchoice as G
+    if mode == "eem":
+        kernel, how, given = basis.get("kernel", "auto"), basis.get("lengths", "auto"), [float(basis["em_lengthscale"]), float(basis["ex_lengthscale"])]
+    else:
+        kernel, how, given = basis.get("abs_kernel", "auto"), basis.get("abs_lengths", "auto"), [float(basis["abs_lengthscale"])]
+    return G.choose(Y, axes, index, kernel=kernel, lengths=given if how == "given" else None, default_lengths=given)
 
 
 class TensorBasis:
@@ -340,40 +350,31 @@ class TensorBasis:
 
     POOL = 400
 
-    def __init__(self, em: np.ndarray, ex: np.ndarray, lengthscales, energy: float, max_basis: int, eigen_tol: float = 1e-10):
-        self.eigen_tol, self.energy, self.max_basis = eigen_tol, float(energy), int(max_basis)
-        fe = self._axis(np.asarray(em, float) / float(lengthscales[0]))
-        fx = self._axis(np.asarray(ex, float) / float(lengthscales[1]))
+    def __init__(self, em: np.ndarray, ex: np.ndarray, lengthscales, energy: float, max_basis: int, eigen_tol: float = 1e-10, kernel: str = "se",
+                 n_basis: int | None = None):
+        from . import gpchoice as G
+        self.eigen_tol, self.energy, self.max_basis, self.kernel, self.n_requested = eigen_tol, float(energy), int(max_basis), kernel, n_basis
+        fe = G.axis_functions(np.asarray(em, float), kernel, float(lengthscales[0]))
+        fx = G.axis_functions(np.asarray(ex, float), kernel, float(lengthscales[1]))
         (le, self.phi_em), (lx, self.phi_ex) = fe, fx
         prod = np.outer(le, lx)
         order = np.argsort(prod.ravel(), kind="stable")[::-1]
         ev = prod.ravel()[order]
         usable = int(np.sum(ev > eigen_tol * ev[0]))
         near_all = int(np.searchsorted(np.cumsum(ev) / ev.sum(), 1.0 - 1e-6) + 1)
-        q = int(min(usable, max(near_all, 3 * self.max_basis), self.POOL))
+        q = int(min(usable, max(near_all, 3 * self.max_basis, int(n_basis or 0)), self.POOL))
         self.pool_eigenvalues = ev[:q]
         self.pairs = np.column_stack(np.unravel_index(order[:q], prod.shape)).astype(int)
-        self._set(ev)                                                                  # the rectangle, until on_domain
+        self._set(ev, float(ev.sum()))                                                 # the rectangle, until on_domain
 
-    def _set(self, ev: np.ndarray) -> None:
-        self.eigenvalues = np.asarray(ev, float)
-        tot = self.eigenvalues.sum()
-        usable = int(np.sum(self.eigenvalues > self.eigen_tol * self.eigenvalues[0]))
-        need = int(min(np.searchsorted(np.cumsum(self.eigenvalues) / tot, self.energy - 1e-12) + 1, usable))
-        self.n_basis = int(min(need, self.max_basis))
-        self.captured_energy = float(self.eigenvalues[: self.n_basis].sum() / tot)
-
-    @staticmethod
-    def _axis(x: np.ndarray):
-        """All eigenpairs of the unit squared-exponential kernel on one axis with trapezoidal weights: (eigenvalues, functions times the square roots of their eigenvalues)."""
-        if x.size == 1:
-            return np.ones(1), np.ones((1, 1))
-        b = mp.GPBasis("squared_exponential", n_basis=x.size, weights="trapezoid", lengthscale=1.0).fit(x[:, None])
-        ev = np.zeros(x.size)
-        ev[: b.n_basis] = b.S
-        phi = np.zeros((x.size, x.size))
-        phi[:, : b.n_basis] = b.evaluate(x[:, None])
-        return ev, phi
+    def _set(self, ev: np.ndarray, total: float) -> None:
+        """The truncation (``gpchoice.truncation``) of the eigenvalues ``ev`` against the ``total`` prior variance (the trace of the kernel with the weights)."""
+        from . import gpchoice as G
+        ev = np.asarray(ev, float)
+        self.eigenvalues = ev[ev > self.eigen_tol * ev[0]] if ev.size and ev[0] > 0 else ev[:1]
+        self.truncation = G.truncation(self.eigenvalues, total, self.energy, self.max_basis, self.n_requested)
+        self.n_basis = int(self.truncation["n"])
+        self.captured_energy = float(self.truncation["captured"])
 
     def pool(self, index: np.ndarray) -> np.ndarray:
         """The products of the pool at the points ``index`` ``(M, 2)`` (positions on the kept emission and excitation axes), ``(M, q)``."""
@@ -385,7 +386,7 @@ class TensorBasis:
         F = self.pool(index)
         w = np.sqrt(np.maximum(np.asarray(weights, float).reshape(-1), 0.0))
         _, sv, Vt = np.linalg.svd(w[:, None] * F, full_matrices=False)
-        self._set(np.maximum(sv, 0.0) ** 2)
+        self._set(np.maximum(sv, 0.0) ** 2, float(np.sum(w ** 2)))                    # the trace of W^1/2 K W^1/2 is sum w k(0) (the kernels have unit variance)
         return F @ Vt[: self.n_basis].T
 
     def evaluate(self, index: np.ndarray) -> np.ndarray:
@@ -433,15 +434,18 @@ def eem_mode(Y: np.ndarray, em: np.ndarray, ex: np.ndarray, gi: tuple, units: st
     data = np.asarray(Y, float)[:, sel].T
     has = np.isfinite(data).mean(axis=0) >= 0.2
     m = mp.FunctionalData(coords, data)
-    ls = [float(basis["em_lengthscale"]), float(basis["ex_lengthscale"])]
+    from . import gpchoice as G
+    ch = _basis_choice(data.T[has], [em[ke], ex[kx]], index, basis, "eem")
+    ls, kern = ch["lengths"], ch["kernel"]
     if kind == "tensor":
-        b = TensorBasis(em[ke], ex[kx], ls, basis["energy"], basis["max_basis"])
+        b = TensorBasis(em[ke], ex[kx], ls, basis["energy"], basis["max_basis"], kernel=kern, n_basis=basis.get("n_basis"))
         B = b.on_domain(index, m.weights)
+        tr = b.truncation
     else:
-        B, b = _basis(coords, m.weights, ls, basis["energy"], basis["max_basis"])
+        B, tr = G.kl_points([em[ke], ex[kx]], index, m.weights, kern, ls, basis["energy"], int(basis["max_basis"]), basis.get("n_basis"))
     m.set_basis(B)
-    info = ModeInfo("fluorescence", [em[ke], ex[kx]], index, units, ls, int(B.shape[1]), float(b.captured_energy),
-                    bool(B.shape[1] >= int(basis["max_basis"]) and b.captured_energy < float(basis["energy"]) - 1e-9), needed_functions(b, basis["energy"]), kind)
+    info = ModeInfo("fluorescence", [em[ke], ex[kx]], index, units, [float(x) for x in ls], int(B.shape[1]), float(tr["captured"]), tr["source"] == "cap",
+                    int(tr["needed"]), kind, dict(ch, truncation=tr, noise=G.noise_check(ch, tr)))
     return m, info, has
 
 
@@ -455,11 +459,14 @@ def abs_mode(A: np.ndarray, wl: np.ndarray, grid: dict, basis: dict, rng: list) 
     data = np.asarray(A, float)[:, k].T
     has = np.isfinite(data).sum(axis=0) >= 3
     m = mp.FunctionalData(wl[k][:, None], data)
-    ls = [float(basis["abs_lengthscale"])]
-    B, b = _basis(wl[k][:, None], m.weights, ls, basis["energy"], basis["max_basis_abs"])
+    from . import gpchoice as G
+    index = np.arange(k.size)[:, None]
+    ch = _basis_choice(data.T[has], [wl[k]], index, basis, "abs")
+    ls = [float(x) for x in ch["lengths"]]
+    B, tr = G.kl_points([wl[k]], index, m.weights, ch["kernel"], ls, basis.get("energy_abs", basis["energy"]), int(basis["max_basis_abs"]), basis.get("n_basis_abs"))
     m.set_basis(B)
-    info = ModeInfo("absorbance", [wl[k]], np.arange(k.size)[:, None], "absorbance", ls, int(B.shape[1]), float(b.captured_energy),
-                    bool(B.shape[1] >= int(basis["max_basis_abs"]) and b.captured_energy < float(basis["energy"]) - 1e-9), needed_functions(b, basis["energy"]))
+    info = ModeInfo("absorbance", [wl[k]], index, "absorbance", ls, int(B.shape[1]), float(tr["captured"]), tr["source"] == "cap", int(tr["needed"]), "gp",
+                    dict(ch, truncation=tr, noise=G.noise_check(ch, tr)))
     return m, info, has
 
 
@@ -479,5 +486,6 @@ def finish(ids: list, modes: list, infos: list, keep: np.ndarray, cov: Covariate
         if i.at_cap:
             prep.notes.append(f"The basis of the {i.name} reached its largest size ({i.n_basis} functions) and keeps {100 * i.captured:.2f} % of the prior variance "
                               f"({i.needed} functions would keep the share asked for): raise the largest number of functions or the length-scales.")
+        prep.notes += [f"{i.name}: {t}" for t in (i.choice or {}).get("notes", [])]
     prep.adequacy = [dict(a, name=i.name, n_basis=int(i.n_basis), n_points=int(a["M"])) for a, i in zip(mp.basis_adequacy(out, noise_priors), infos)]
     return prep

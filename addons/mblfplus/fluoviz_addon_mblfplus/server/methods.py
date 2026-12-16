@@ -15,10 +15,14 @@ REF_BRO = "R. Bro (1997). PARAFAC. Tutorial and applications. Chemometrics and I
 REF_MURPHY = ("K. R. Murphy, C. A. Stedmon, D. Graeber and R. Bro (2013). Fluorescence spectroscopy and multi-way techniques. PARAFAC. Analytical Methods 5, 6557–6566.")
 REF_LAKOWICZ = "J. R. Lakowicz (2006). Principles of Fluorescence Spectroscopy, 3rd edition. Springer, New York (Kasha's rule and the Kasha-Vavilov rule)."
 
+REF_GP = "C. E. Rasmussen and C. K. I. Williams (2006). Gaussian Processes for Machine Learning. MIT Press, Cambridge (the marginal likelihood of a Gaussian process, chapter 5)."
+
 
 def references(pl: dict) -> list[str]:
     m = pl.get("model") or {}
     out = [REF_STAN, REF_NUTS, REF_MGP, REF_LKJ, REF_RHAT]
+    if any(((g.get("choice") or {}).get("kernel_source") == "chosen" or (g.get("choice") or {}).get("lengths_source") == "fitted") for g in pl.get("grid") or []):
+        out.append(REF_GP)
     if m.get("kind") == "bfp":
         out += [REF_HARSHMAN, REF_BRO, REF_MURPHY]
         if m.get("link") == "kasha" and len(pl.get("grid") or []) > 1:
@@ -31,6 +35,38 @@ def _f(x, d=3) -> str:
         return f"{float(x):.{d}g}"
     except (TypeError, ValueError):
         return "?"
+
+
+KERNEL_NAMES = {"se": "squared-exponential", "matern52": "Matern 5/2", "matern32": "Matern 3/2", "exp": "exponential"}
+
+
+def _choice_words(ch: dict, ls: str) -> str:
+    """How the kernel and the length-scales of a basis were chosen (1.2.0; nothing for a model of an older version)."""
+    if not ch:
+        return ""
+    k, l = ch.get("kernel_source"), ch.get("lengths_source")
+    if k == "chosen" and l == "fitted":
+        return (" (the kernel chosen among the squared-exponential, Matern 5/2, Matern 3/2 and exponential kernels, and its length-scales fitted, by maximum marginal "
+                "likelihood of the centred samples, each on the points it has)")
+    if k == "chosen":
+        return " (the kernel chosen among the squared-exponential, Matern 5/2, Matern 3/2 and exponential kernels by maximum marginal likelihood at the given length-scales)"
+    if l == "fitted":
+        return " (the length-scales fitted by maximum marginal likelihood of the centred samples, each on the points it has)"
+    if k == "default" or l == "default":
+        return " (too few samples to fit the kernel: the default kernel and length-scales)"
+    return ""
+
+
+def _rule_words(ch: dict) -> str:
+    tr = (ch or {}).get("truncation") or {}
+    if tr.get("source") == "rule":
+        return (f"; the smallest number leaving out at most {100 * float(tr.get('delta', 0.001)):.2g} % of the eigenvalue sum, the relative prior expected squared "
+                "truncation error of the latent functions")
+    if tr.get("source") == "given":
+        return "; the number of functions given"
+    if tr.get("source") == "cap":
+        return f"; stopped at the largest number allowed, {tr.get('needed')} would have left out at most {100 * float(tr.get('delta', 0.001)):.2g} %"
+    return ""
 
 
 def methods_text(r) -> str:
@@ -54,15 +90,18 @@ def methods_text(r) -> str:
     parts = []
     for g in grid:
         ls = ", ".join(f"{_f(x)}" for x in g.get("lengthscales") or [])
+        ch = g.get("choice") or {}
+        kern = KERNEL_NAMES.get(ch.get("kernel") or "se", "squared-exponential")
+        how = _choice_words(ch, ls)
         if g.get("name") == "fluorescence":
-            kind = ("a tensor-product basis of one-dimensional squared-exponential Gaussian-process eigenfunctions along the emission and the excitation"
-                    if g.get("basis") == "tensor" else "a squared-exponential Gaussian-process eigenbasis")
+            kind = (f"a tensor-product basis of one-dimensional {kern} Gaussian-process eigenfunctions along the emission and the excitation"
+                    if g.get("basis") == "tensor" else f"a {kern} Gaussian-process eigenbasis (separable kernel)")
             parts.append(f"the EEMs were taken, not averaged, at {g.get('n_points')} points about {_f(gstep.get('em_step', 10))} nm (emission) by "
-                         f"{_f(gstep.get('ex_step', 10))} nm (excitation) apart, with {kind} of length-scales {ls} nm "
-                         f"({g.get('n_basis')} functions keeping {100 * float(g.get('captured') or 0):.2f} % of the prior variance)")
+                         f"{_f(gstep.get('ex_step', 10))} nm (excitation) apart, with {kind} of length-scales {ls} nm{how} "
+                         f"({g.get('n_basis')} functions keeping {100 * float(g.get('captured') or 0):.2f} % of the prior variance{_rule_words(ch)})")
         else:
-            parts.append(f"the absorbance spectra were taken every {_f(gstep.get('abs_step', 10))} nm ({g.get('n_points')} wavelengths), with a basis of length-scale {ls} nm "
-                         f"({g.get('n_basis')} functions)")
+            parts.append(f"the absorbance spectra were taken every {_f(gstep.get('abs_step', 10))} nm ({g.get('n_points')} wavelengths), with a {kern} basis of length-scale "
+                         f"{ls} nm{how} ({g.get('n_basis')} functions keeping {100 * float(g.get('captured') or 0):.2f} % of the prior variance{_rule_words(ch)})")
     if parts:
         txt += "As the data of the model, " + "; ".join(parts) + "; every measurement was divided by the root mean square of its data. "
     if bfp:

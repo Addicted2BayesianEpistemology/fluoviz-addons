@@ -5,7 +5,7 @@ everything after the fit is numpy / scipy with the vendored packages ``mblfplus`
 """
 from __future__ import annotations
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 
 def register(api) -> None:

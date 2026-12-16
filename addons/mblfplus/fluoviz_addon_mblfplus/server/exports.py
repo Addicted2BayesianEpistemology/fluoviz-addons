@@ -247,6 +247,16 @@ def diagnostics(r) -> bytes:
     rows += [[f"sampler {k}", v] for k, v in (pl.get("sampler") or {}).items()]
     rows += [[f"version {k}", str(v)] for k, v in (pl.get("versions") or {}).items()]
     rows += [[f"basis check {a['name']} {k}", a[k]] for a in pl.get("adequacy") or [] for k in ("ratio", "expected", "relative_residual", "n_points", "n_basis") if k in a]
+    for g in pl.get("grid") or []:                                                    # 1.2.0: the kernel, its length-scales and the truncation, and how each was chosen
+        ch = g.get("choice") or {}
+        if not ch:
+            continue
+        tr = ch.get("truncation") or {}
+        rows += [[f"basis {g['name']} kernel", f"{ch.get('kernel')} ({ch.get('kernel_source')})"],
+                 [f"basis {g['name']} length-scales (nm)", f"{' x '.join(f'{x:.4g}' for x in ch.get('lengths') or [])} ({ch.get('lengths_source')})"],
+                 [f"basis {g['name']} functions", f"{tr.get('n')} ({tr.get('source')}; the rule gives {tr.get('rule')})"],
+                 [f"basis {g['name']} share of the prior variance left out", tr.get("left")]]
+        rows += [[f"basis {g['name']} candidate {c['kernel']} log-likelihood (difference to the best)", f"{c['loglik']:.6g} ({c['delta']:.3g})"] for c in ch.get("candidates") or []]
     return _csv(["check", "value"], [[k, v if not isinstance(v, str) else v] for k, v in rows])
 
 

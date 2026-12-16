@@ -47,6 +47,15 @@ export const PlusEngineCard = {
 
 // ---------------------------------------------------------------- what will be fitted
 const MODE_NICE = { fluorescence: 'Fluorescence (EEM)', absorbance: 'Absorbance' };
+const KERNEL_WORD = { auto: 'chosen from the data', se: 'squared exponential', matern52: 'Matern 5/2', matern32: 'Matern 3/2', exp: 'exponential' };
+/** The kernel, the length-scales and the number of functions of the request in words (1.2.0). */
+function basisWords(b, absorbance) {
+  const one = (what, k, l, n, ls, e) => `${what}: kernel ${KERNEL_WORD[b[k] || 'auto']}, length-scales ${b[l] === 'given' ? ls.map((x) => b[x]).join(' × ') + ' nm' : 'fitted'}, `
+    + (b[n] === null || b[n] === undefined ? `functions by the rule (at most ${Number((100 * (1 - Number(b[e]))).toPrecision(3))} % left out)` : `${b[n]} functions`);
+  const out = [one('EEM', 'kernel', 'lengths', 'n_basis', ['em_lengthscale', 'ex_lengthscale'], 'energy')];
+  if (absorbance) out.push(one('absorbance', 'abs_kernel', 'abs_lengths', 'n_basis_abs', ['abs_lengthscale'], 'energy_abs'));
+  return out.join('; ');
+}
 const word = (list, v) => ((list.find((o) => o.value === v) || {}).label || v);
 export const PlusCheckCard = {
   name: 'PlusCheckCard',
@@ -71,6 +80,7 @@ export const PlusCheckCard = {
         { step: 1, what: 'Covariates', value: x.covariates.length || cats.length ? listWords([...(labels.value.length ? labels.value : x.covariates), ...(labels.value.length ? [] : cats)]) : 'none' },
         { step: 2, what: 'Domain', value: dom.join(', ') },
         { step: 3, what: 'Basis of the EEM', value: x.eem_basis === 'tensor' ? 'tensor product' : 'Gaussian process on the grid' },
+        { step: 3, what: 'Kernels and length-scales', value: basisWords(x.basis || {}, x.absorbance) },
         { step: 4, what: 'Model', value: `${word(KINDS, x.kind)}, ${plural(x.K, 'class', 'classes')}${x.absorbance && x.n_dark ? ` and ${x.n_dark} dark` : ''}${bfp.length ? `; ${bfp.join(', ')}` : ''}` },
         { step: 4, what: 'Measurement error', value: word(NOISES, x.noise) },
         { step: 4, what: 'Sampling', value: `${sampling}; leave-one-out ${x.loo ? 'on' : 'off'}` },

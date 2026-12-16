@@ -70,13 +70,31 @@ BFP_SETTINGS = {                 # name: (default, low, high, what, whole number
 GRID = {"em_step": (10.0, 1.0, 50.0), "ex_step": (10.0, 1.0, 50.0), "abs_step": (10.0, 1.0, 50.0)}
 MIN_COVERAGE = (0.5, 0.05, 1.0)  # the share of the samples in which a pixel must be observed to belong to the domain (the Functional PCA's minimum coverage)
 BASIS = {                        # the Gaussian-process basis of the data: length-scales along each axis (nm), the share of the prior variance, the largest sizes
-    "em_lengthscale": (30.0, 3.0, 500.0, "The length-scale of the basis along the emission (nm)"),
-    "ex_lengthscale": (20.0, 3.0, 500.0, "The length-scale of the basis along the excitation (nm)"),
-    "abs_lengthscale": (30.0, 3.0, 500.0, "The length-scale of the basis of the absorbance (nm)"),
-    "energy": (0.999, 0.9, 0.99999, "The share of the prior variance the basis keeps"),
+    "em_lengthscale": (30.0, 3.0, 500.0, "The length-scale of the basis along the emission (nm; used when the length-scales are given)"),
+    "ex_lengthscale": (20.0, 3.0, 500.0, "The length-scale of the basis along the excitation (nm; used when the length-scales are given)"),
+    "abs_lengthscale": (30.0, 3.0, 500.0, "The length-scale of the basis of the absorbance (nm; used when the length-scales are given)"),
+    "energy": (0.999, 0.9, 0.99999, "The share of the prior variance the basis of the EEM keeps (1 - delta: delta is the share left out)"),
+    "energy_abs": (0.999, 0.9, 0.99999, "The share of the prior variance the basis of the absorbance keeps (1 - delta)"),
     "max_basis": (60, 4, 150, "The largest number of basis functions of the EEM"),
     "max_basis_abs": (25, 3, 80, "The largest number of basis functions of the absorbance"),
 }
+# 1.2.0: the kernel and its length-scales chosen from the data, per measurement (``core/gpchoice.py``, SPEC section 2): ``kernel`` / ``abs_kernel`` = auto (the candidate
+# with the highest maximised marginal likelihood) or one kernel; ``lengths`` / ``abs_lengths`` = auto (fitted by maximum marginal likelihood) or given (the numbers above).
+# A request whose basis gives length-scales but none of these keys is a request of an older version: the squared-exponential kernel with the length-scales given.
+KERNEL_CHOICES = {"auto": "Chosen from the data", "se": "Squared exponential (infinitely smooth)", "matern52": "Matern 5/2 (twice differentiable)",
+                  "matern32": "Matern 3/2 (once differentiable)", "exp": "Exponential (continuous, rough)"}
+LENGTH_CHOICES = {"auto": "Fitted to the data", "given": "Given"}
+BASIS_CHOICES = {                # name: (default, options, what)
+    "kernel": ("auto", KERNEL_CHOICES, "The kernel of the EEM"),
+    "abs_kernel": ("auto", KERNEL_CHOICES, "The kernel of the absorbance"),
+    "lengths": ("auto", LENGTH_CHOICES, "The length-scales of the EEM"),
+    "abs_lengths": ("auto", LENGTH_CHOICES, "The length-scale of the absorbance"),
+}
+BASIS_COUNTS = {                 # name: (low, high, what); None (the default) = the number the truncation rule gives, at most the largest number
+    "n_basis": (2, 150, "The number of basis functions of the EEM"),
+    "n_basis_abs": (2, 80, "The number of basis functions of the absorbance"),
+}
+LEGACY_BASIS = {"kernel": "se", "abs_kernel": "se", "lengths": "given", "abs_lengths": "given"}
 MAX_PIXELS = 2500                # the EEM points the model may get with the GP basis on the grid (the basis needs an eigen-decomposition of a matrix of this size)
 # with the tensor-product basis no matrix of the size of the grid is decomposed (two small ones, one per axis); what limits the grid is then the size of the data of the Stan
 # program (three arrays of points x basis functions per measurement) and the time of a fit, which grows in proportion to the points (SPEC section 2)
@@ -156,6 +174,21 @@ def _bfp(raw) -> dict:
     return out
 
 
+def _basis(raw) -> dict:
+    """The basis settings: the numbers of ``BASIS``, the choices of ``BASIS_CHOICES`` and the numbers of functions of ``BASIS_COUNTS`` (None = the truncation rule).  A basis
+    that gives a length-scale and none of the choices reads as before 1.2.0 (``LEGACY_BASIS``)."""
+    bs = _group(raw, "basis", tuple(BASIS) + tuple(BASIS_CHOICES) + tuple(BASIS_COUNTS))
+    if "energy" in bs and "energy_abs" not in bs:                                 # (before 1.2.0 one share served both measurements)
+        bs = {**bs, "energy_abs": bs["energy"]}
+    out = {k: _num(bs, k, v[0], v[1], v[2], v[3], integer=(k == "max_basis" or k == "max_basis_abs")) for k, v in BASIS.items()}
+    legacy = any(k in bs for k in ("em_lengthscale", "ex_lengthscale", "abs_lengthscale")) and not any(k in bs for k in BASIS_CHOICES)
+    for k, (default, options, what) in BASIS_CHOICES.items():
+        out[k] = _choice(bs, k, LEGACY_BASIS[k] if legacy else default, tuple(options), what)
+    for k, (lo, hi, what) in BASIS_COUNTS.items():
+        out[k] = None if bs.get(k) is None else _num(bs, k, None, lo, hi, what, integer=True)
+    return out
+
+
 def _categories(raw, covariates: list) -> dict:
     """``{key: {"coding": "reference" | "sum", "reference": level | None}}`` for the covariates that are categories (a category without an entry gets the reference coding
     with its first level as the reference, decided when the data are read)."""
@@ -232,7 +265,7 @@ class Config:
     partial: bool = False
     covariates: list = field(default_factory=list)
     grid: dict = field(default_factory=lambda: {k: v[0] for k, v in GRID.items()})
-    basis: dict = field(default_factory=lambda: {k: v[0] for k, v in BASIS.items()})
+    basis: dict = field(default_factory=lambda: {**{k: v[0] for k, v in BASIS.items()}, **{k: v[0] for k, v in BASIS_CHOICES.items()}, **{k: None for k in BASIS_COUNTS}})
     abs_range: list | None = None
     em_range: list | None = None
     ex_range: list | None = None
@@ -292,8 +325,7 @@ class Config:
         c.eem_basis = _choice(i, "eem_basis", "gp", tuple(EEM_BASES), "The basis of the EEM")
         g = _group(i.get("grid"), "grid", tuple(GRID))
         c.grid = {k: _num(g, k, v[0], v[1], v[2], f"The spacing '{k}' (nm)") for k, v in GRID.items()}
-        bs = _group(i.get("basis"), "basis", tuple(BASIS))
-        c.basis = {k: _num(bs, k, v[0], v[1], v[2], v[3], integer=(k == "max_basis" or k == "max_basis_abs")) for k, v in BASIS.items()}
+        c.basis = _basis(i.get("basis"))
         c.abs_range = _range(i.get("abs_range"), "The range of the absorbance")
         c.em_range = _range(i.get("em_range"), "The range of the emission")
         c.ex_range = _range(i.get("ex_range"), "The range of the excitation")

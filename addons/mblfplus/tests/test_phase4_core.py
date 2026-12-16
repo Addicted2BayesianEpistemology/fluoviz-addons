@@ -24,7 +24,7 @@ def test_the_tensor_basis_is_the_eigenbasis_of_the_separable_kernel_on_the_recta
     K = np.exp(-0.5 * ((pts[:, None, 0] - pts[None, :, 0]) / ls[0]) ** 2) * np.exp(-0.5 * ((pts[:, None, 1] - pts[None, :, 1]) / ls[1]) ** 2)
     assert np.abs(B @ B.T - K).max() < 1e-3 * K.max()                # B B' is the kernel: the basis is the Karhunen-Loeve basis of the separable kernel
     small = D.TensorBasis(em, ex, ls, 0.999, 10)
-    assert small.n_basis == 10 and D.needed_functions(small, 0.999) > 10 and np.all(np.diff(small.eigenvalues) <= 1e-15)
+    assert small.n_basis == 10 and small.truncation["needed"] > 10 and small.truncation["source"] == "cap" and np.all(np.diff(small.eigenvalues) <= 1e-15)
 
 
 def test_on_the_domain_the_tensor_basis_is_the_gp_eigenbasis():

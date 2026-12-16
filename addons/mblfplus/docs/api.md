@@ -11,12 +11,19 @@ Errors are plain-English 400 / 404 (`{"error": {"message"}}`).  Jobs return `{jo
            "bfp": {"slack_scale", "slack_n_basis", "h_scale", "h_n_basis", "emission_lengthscale", "excitation_lengthscale"}},
  "sampler": {"preset": "quick" | "standard" | "thorough"} | {"chains", "warmup", "draws", "adapt_delta", "max_treedepth", "keep"},
  "input": {"absorbance": true, "partial": false, "covariates": ["meta:dose", "meta:site"], "categories": {"meta:site": {"coding": "reference" | "sum", "reference": "b"}},
-           "eem_basis": "gp" | "tensor", "grid": {"em_step": 10, "ex_step": 10, "abs_step": 10}, "basis": {"ls_em", "ls_ex", "ls_abs", "energy", "max_basis", "max_basis_abs"},
+           "eem_basis": "gp" | "tensor", "grid": {"em_step": 10, "ex_step": 10, "abs_step": 10}, "basis": {"em_lengthscale", "ex_lengthscale", "abs_lengthscale", "energy", "energy_abs", "max_basis", "max_basis_abs",
+                                                                                                     "kernel", "abs_kernel", "lengths", "abs_lengths", "n_basis", "n_basis_abs"},
            "abs_range": [250, 400] | null, "em_range": [lo, hi] | null, "ex_range": [lo, hi] | null, "min_coverage": 0.5},
  "seed": 1, "allow_few_samples": false, "loo": true, "title": "", "replace": null}
 ```
 
 `em_range`, `ex_range` and `min_coverage` are new in the page in steps (1.1.0): the part of the EEM kept before the grid is picked, and the share of the samples a pixel must be observed in to belong to the domain (0.05 to 1).  A request without them reads as before (the whole axes, 0.5).  Unknown keys are refused; every number is checked against its range in words.
+
+The basis (1.2.0, SPEC section 2): `kernel` / `abs_kernel` = `auto` (default: the candidate with the highest maximised marginal likelihood) | `se` | `matern52` | `matern32` | `exp`;
+`lengths` / `abs_lengths` = `auto` (default: fitted by maximum marginal likelihood) | `given` (then `em_lengthscale`, `ex_lengthscale`, `abs_lengthscale` in nm are used);
+`n_basis` / `n_basis_abs` = null (default: the truncation rule, the fewest functions that keep `energy` = 1 - delta of the prior variance (`energy_abs` for the absorbance, which a request with `energy` alone takes from it), at most `max_basis` /
+`max_basis_abs`) or a whole number (exactly that many).  A basis that gives a length-scale and none of `kernel`, `abs_kernel`, `lengths`, `abs_lengths` is a request of
+1.1.0 and reads as it did: the squared-exponential kernel with the length-scales given.
 
 ## 2. Routes
 
@@ -25,9 +32,9 @@ Errors are plain-English 400 / 404 (`{"error": {"message"}}`).  Jobs return `{jo
 | `GET /engine` | `{state: ready \| missing \| unavailable, message, source: private \| shared \| given, size_mb, download_mb}` |
 | `POST /engine/prepare` (job) | prepares the private engine (about 450 MB, once) |
 | `DELETE /engine` | removes it (never one shared with mblf or given by the set-up) |
-| `GET /defaults` | `{n_samples, absorbance: {available, n}, covariates, categories, codings, max_levels, max_design, min_per_level, kinds, presets, priors, noise_priors, bfp, grid, min_coverage, basis, safe_basis, eem_bases, max_K, max_dark, scan, loo_default, engine, recommended}`: every setting with `{default, min, max, label}` |
+| `GET /defaults` | `{n_samples, absorbance: {available, n}, covariates, categories, codings, max_levels, max_design, min_per_level, kinds, presets, priors, noise_priors, bfp, grid, min_coverage, basis, safe_basis, eem_bases, max_K, max_dark, scan, loo_default, engine, recommended, basis_choices, basis_counts}`: every setting with `{default, min, max, label}`; `basis_choices` `{kernel, abs_kernel, lengths, abs_lengths}` each `{default, label, options: [{value, label}]}`, `basis_counts` `{n_basis, n_basis_abs}` each `{default: null, min, max, label}` |
 | `POST /domain` | the domain of a request, nothing built but the domain (section 3) |
-| `POST /check` | what a request would do: `{n_samples, ids, dropped: [[id, why]], lacking, covariates: {labels, …}, modes: [{name, n_points, n_basis, lengthscales, captured, at_cap, axes, units}], adequacy: [{name, ratio, expected, adequate, informative}], suggest: [{key, value, text}], warnings, notes, eem_basis, ok_to_fit}` (nothing fitted) |
+| `POST /check` | what a request would do: `{n_samples, ids, dropped: [[id, why]], lacking, covariates: {labels, …}, modes: [{name, n_points, n_basis, lengthscales, captured, at_cap, needed, axes, units, choice}], chosen: [{name, text}], adequacy: [{name, ratio, expected, adequate, informative}], suggest: [{key: max_basis \| max_basis_abs \| energy \| energy_abs, value, text}], warnings, notes, eem_basis, ok_to_fit}` (nothing fitted).  `choice` (1.2.0) = `{kernel, lengths, kernel_source: chosen \| given \| default, lengths_source: fitted \| given \| default, candidates: [{kernel, lengths, loglik, amplitude, noise_variance, delta, at_edge}], n_samples, n_points, left_out, notes, truncation: {rule, n, source: rule \| cap \| given, captured, left, needed, delta}, noise: {error_sd, noise_sd, above_noise, delta_noise}}`; `chosen` says it in words; an `energy` / `energy_abs` suggestion when what the basis leaves out is above the noise of the data |
 | `POST /basis-preview?n=6` | the first `n` (1 to 12) basis functions of every measurement (section 4) |
 | `POST /fit` (job) | fits and saves `mblfplus-N`; result `{rid}` |
 | `POST /scan` (job) | `{request, kinds, K_min, K_max, seeds, title}`: several fits compared by their leave-one-out, saved as `mblfplus-scan-N` (SPEC 5b) |
@@ -55,4 +62,4 @@ Body: a request (section 1).  Answer:
 
 ## 4. `POST /basis-preview?n=6`
 
-Body: a request.  The same prepared data (and cache) as `/check`.  Answer `{modes: [{name, two_d, axes, n_basis, captured, lengthscales, basis, functions, share, at_cap}]}`: `functions` are the first `n` columns of the basis (each scaled by its prior standard deviation, the smoothest first): images `(n_ex, n_em)` on the kept grid for the EEM, curves on `axes[0]` for the absorbance; `share` is the share of the prior variance each carries.  400 for `n` outside 1 to 12 or a request with a problem.
+Body: a request.  The same prepared data (and cache) as `/check`.  Answer `{modes: [{name, two_d, axes, n_basis, captured, lengthscales, basis, kernel, functions, share, at_cap}]}`: `functions` are the first `n` columns of the basis (each scaled by its prior standard deviation, the smoothest first): images `(n_ex, n_em)` on the kept grid for the EEM, curves on `axes[0]` for the absorbance; `share` is the share of the prior variance each carries.  400 for `n` outside 1 to 12 or a request with a problem.

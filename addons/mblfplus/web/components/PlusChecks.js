@@ -10,6 +10,7 @@ import { P, goStep } from './PlusState.js';
 import { PlusVerdict, PlusStat, PlusGate, PlusStaleNote, num, nTxt, ivl, levelOf } from './PlusCommon.js';
 
 const MODE_NICE = { fluorescence: 'Fluorescence (EEM)', absorbance: 'Absorbance' };
+const KERNEL_NICE = { se: 'Squared exponential', matern52: 'Matern 5/2', matern32: 'Matern 3/2', exp: 'Exponential' };
 const STATUS = { good: 'good', warning: 'warning', critical: 'critical', unknown: 'info' };
 const STATUS_WORD = { good: 'Good', warning: 'Look', critical: 'Problem', unknown: 'Note' };
 
@@ -50,7 +51,7 @@ const PlusChecksTabs = {
     const scanChecks = computed(() => (scan.value ? scan.value.checks : null));
     const mine = computed(() => (scan.value ? scan.value.rows.find((r) => r.kind === p.value.model.kind && r.K === p.value.model.K) || null : null));
     const toScan = () => goStep(4);
-    return { P, p, d, rows, seconds, sampler, nBasis, versions, VNAMES, dev, slack, levelOf, num, nTxt, ivl, MODE_NICE, fmtS, TABS, scan, scanChecks, mine, toScan, STATUS, STATUS_WORD };
+    return { P, p, d, rows, seconds, sampler, nBasis, versions, VNAMES, dev, slack, levelOf, num, nTxt, ivl, MODE_NICE, KERNEL_NICE, fmtS, TABS, scan, scanChecks, mine, toScan, STATUS, STATUS_WORD };
   },
   template: `
   <div class="col gap-12" data-mblfplus-checks>
@@ -97,6 +98,13 @@ const PlusChecksTabs = {
         <thead><tr><th>Measurement</th><th>Residual / noise</th><th>Expected</th><th>Residual, share of the signal</th><th>Points</th><th>Basis functions</th><th>Verdict</th></tr></thead>
         <tbody><tr v-for="a in p.adequacy" :key="a.name"><td>{{ MODE_NICE[a.name] || a.name }}</td><td>{{ num(a.ratio, 3) }}</td><td>{{ num(a.expected, 3) }}</td><td>{{ num(100 * a.relative_residual, 2) }} %</td><td>{{ a.n_points ?? a.M }}</td><td>{{ nBasis(a) }}</td>
           <td :class="!a.informative ? '' : a.adequate ? 'ok' : 'warn'">{{ !a.informative ? 'no check (too little signal)' : a.adequate ? 'resolves the data' : 'too smooth' }}</td></tr></tbody>
+      </table></div>
+      <div class="table-wrap" v-if="(p.grid || []).some((g) => g.choice && g.choice.kernel)"><table class="table" data-mblfplus-check-kernels>
+        <thead><tr><th>Measurement</th><th>Kernel</th><th>Length-scales (nm)</th><th>Functions</th><th>Prior variance left out</th></tr></thead>
+        <tbody><tr v-for="g in (p.grid || []).filter((x) => x.choice && x.choice.kernel)" :key="g.name"><td>{{ MODE_NICE[g.name] || g.name }}</td>
+          <td>{{ KERNEL_NICE[g.choice.kernel] || g.choice.kernel }} <span class="muted">({{ g.choice.kernel_source }})</span></td>
+          <td>{{ (g.choice.lengths || []).map((x) => num(x, 3)).join(' × ') }} <span class="muted">({{ g.choice.lengths_source }})</span></td>
+          <td>{{ g.n_basis }} <span class="muted">({{ (g.choice.truncation || {}).source }})</span></td><td>{{ num(100 * ((g.choice.truncation || {}).left || 0), 3) }} %</td></tr></tbody>
       </table></div>
       <Callout kind="info" v-for="n in p.notes" :key="n">{{ n }}</Callout>
     </div>

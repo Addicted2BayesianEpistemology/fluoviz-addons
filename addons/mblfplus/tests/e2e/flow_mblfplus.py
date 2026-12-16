@@ -9,7 +9,7 @@ absorbance spectra, a numeric covariate ``dose``, a category ``site``), and walk
     "Use samples that lack the absorbance" (the check then counts every sample), "Use the recommended settings" (which opens step 5);
   2 Domain: the points of the model against the limit of the basis, the map of the points, the mean EEM, the absorbance wavelengths; a narrower emission range gives fewer
     points and goes into the request; back to the defaults;
-  3 Basis: the table "Does the basis resolve the data?", the one-click raise of the largest number of functions, the first basis functions (POST /basis-preview), the
+  3 Basis: what the data chose (kernel, length-scales, functions; 1.2.0), each given instead, Keep these as given values, the table "Does the basis resolve the data?", the one-click raise of the largest number of functions, the first basis functions (POST /basis-preview), the
     tensor-product basis;
   4 Model and sampler: the model (and for BFP the link, the slack, the deviation h and its own settings), the priors of the measurement error, the presets and Advanced,
     the leave-one-out switch, and a tiny scan of the numbers of classes (1 and 2) with its table, checklist and chart, then "Fit this one" (which opens step 5);
@@ -201,6 +201,46 @@ def main() -> int:
             ch.wait("document.querySelectorAll('[data-mblfplus-basis-eem] .eem-box, [data-mblfplus-basis-eem] > div').length >= 6", 90, "the first basis functions")
             check(ch.count("[data-mblfplus-basis-eem] > div") == 6 and ch.count("[data-mblfplus-basis-abs]") == 1, "six EEM basis functions and the absorbance ones")
             shot(ch, "03-basis")
+            # 1.2.0: the kernel, the length-scales and the number of functions chosen from the data, each of them can be given
+            ch.wait("document.querySelector('[data-mblfplus-chosen=\"fluorescence\"]') && document.querySelector('[data-mblfplus-chosen=\"absorbance\"]')", 90, "what the data chose")
+            check(ch.count('[data-mblfplus-candidates="fluorescence"] tbody tr') == 4, "the four candidate kernels of the EEM")
+            check("fits the data best" in ch.text('[data-mblfplus-chosen="fluorescence"]'), "the sentence of the choice")
+            check(ch.count("[data-mblfplus-kernel]") == 2 and ch.count("[data-mblfplus-lengths]") == 2 and ch.count("[data-mblfplus-count]") == 2 and ch.count("[data-mblfplus-delta]") == 2,
+                  "a kernel, length-scales and a number of functions for each measurement, and delta")
+            # the absorbance of the test data is so clean that 0.1 % of its prior variance is more than its noise: the page offers a smaller share, by one click
+            ch.wait("document.querySelector('[data-mblfplus-raise=\"energy_abs\"]')", 60, "the offer of a smaller share left out for the absorbance")
+            ch.click('[data-mblfplus-raise="energy_abs"]')
+            time.sleep(0.4)
+            got = js_state(ch, "return [m.P.set.basis.energy_abs, m.P.set.basis.energy];")
+            check(got[0] > 0.999 and got[1] == 0.999, f"the smaller share fills in the setting of the absorbance only ({got})")
+            ch.wait("!document.querySelector('[data-mblfplus-raise=\"energy_abs\"]') && document.querySelector('[data-mblfplus-check-table] tbody tr')", 90, "the check with the smaller share")
+            check("too smooth" not in ch.text("[data-mblfplus-basis-check]"), "with it the basis of the absorbance resolves the data")
+            shot(ch, "03-basis-delta")
+            chosen = js_state(ch, "const f = m.P.check.ans.modes.find((x) => x.name === 'fluorescence').choice; return [f.kernel, f.lengths, f.truncation.n];")
+            check(seg(ch, '[data-mblfplus-lengths="fluorescence"]', "Given"), "the length-scales given")
+            time.sleep(0.4)
+            got = js_state(ch, "const b = m.requestBody().input.basis; return [b.lengths, b.em_lengthscale, b.ex_lengthscale];")
+            check(got[0] == "given" and abs(got[1] - chosen[1][0]) < 0.01 * chosen[1][0], f"the given length-scales start from the fitted ones ({got}, {chosen})")
+            ch.eval("(() => { const s = document.querySelector('[data-mblfplus-kernel=\"fluorescence\"]'); s.value = 'exp'; s.dispatchEvent(new Event('change')); })()")
+            check(seg(ch, '[data-mblfplus-count="fluorescence"]', "Given"), "the number of functions given")
+            time.sleep(0.4)
+            got = js_state(ch, "const b = m.requestBody().input.basis; return [b.kernel, b.n_basis];")
+            check(got == ["exp", chosen[2]], f"a given kernel and number of functions go into the request ({got})")
+            ch.wait("(() => { const t = document.querySelector('[data-mblfplus-chosen=\"fluorescence\"]'); return !!t && t.textContent.includes('Exponential') && t.textContent.includes('given'); })()", 90, "the check with the given basis")
+            shot(ch, "03a-given")
+            ch.click("[data-mblfplus-basis-reset]")
+            time.sleep(0.4)
+            check(js_state(ch, "const b = m.requestBody().input.basis; return b.kernel === 'auto' && b.lengths === 'auto' && b.n_basis === null;"), "the basis back to the defaults")
+            ch.wait("document.querySelector('[data-mblfplus-keep=\"fluorescence\"]')", 90, "the choice again")
+            ch.click('[data-mblfplus-keep="fluorescence"]')
+            time.sleep(0.4)
+            got = js_state(ch, "const b = m.requestBody().input.basis; return [b.kernel, b.lengths, b.n_basis];")
+            check(got == [chosen[0], "given", chosen[2]], f"Keep these as given values ({got})")
+            ch.click("[data-mblfplus-basis-reset]")
+            time.sleep(0.4)
+            # the length-scales of 1.1.0, given: the basis stops at its largest number of functions and the page offers the raise
+            js_state(ch, "Object.assign(m.P.set.basis, { kernel: 'se', lengths: 'given', em_lengthscale: 30, ex_lengthscale: 20 }); return true;")
+            ch.wait("document.querySelector('[data-mblfplus-suggest]')", 90, "the check with the length-scales of 1.1.0")
             check(ch.count("[data-mblfplus-suggest]") >= 1, "the check suggests raising the largest number of basis functions")
             need = ch.eval("(() => { const b = document.querySelector('[data-mblfplus-raise=\"max_basis\"]'); return b ? b.textContent : ''; })()")
             check(ch.count('[data-mblfplus-raise="max_basis"]') == 1, f"the button to raise the EEM basis ({need.strip()})")
@@ -209,8 +249,10 @@ def main() -> int:
             raised = js_state(ch, "return m.P.set.basis.max_basis;")
             check(raised and raised > 60, f"the raise fills in the setting ({raised})")
             ch.wait("!document.querySelector('[data-mblfplus-raise=\"max_basis\"]')", 60, "the suggestion goes away after the raise")
-            check(ch.count("[data-mblfplus-basis]") >= 5, "the length-scales and the sizes of the basis")
+            check(ch.count("[data-mblfplus-basis]") >= 3, "the length-scales and the sizes of the basis")
             shot(ch, "03b-raised")
+            ch.click("[data-mblfplus-basis-reset]")
+            time.sleep(0.4)
             check(seg(ch, "[data-mblfplus-eem-basis]", "Tensor"), "the tensor-product basis")
             ch.wait("document.querySelector('[data-mblfplus-check-table] tbody tr')", 60, "the check with the tensor basis")
             time.sleep(1.0)
@@ -296,9 +338,9 @@ def main() -> int:
             check(ch.count("[data-mblfplus-engine-message]") == 1, "the engine card")
             ch.wait("document.querySelector('[data-mblfplus-summary] tbody tr') && document.querySelector('[data-mblfplus-check] .fp-stat')", 60, "the summary of what will be fitted")
             summ = ch.text("[data-mblfplus-summary]")
-            check(all(w in summ for w in ("Measurements", "Covariates", "Domain", "Basis of the EEM", "Model", "Measurement error", "Sampling")), "the summary names every choice")
+            check(all(w in summ for w in ("Measurements", "Covariates", "Domain", "Basis of the EEM", "Kernels and length-scales", "Model", "Measurement error", "Sampling")), "the summary names every choice")
             check("tensor product" in summ and "dose" in summ, f"the summary says the basis and the covariate ({summ[:160]!r})")
-            check(ch.count("[data-mblfplus-change]") == 7, "a button back to the step of every choice")
+            check(ch.count("[data-mblfplus-change]") == 8, "a button back to the step of every choice")
             check(ch.count("[data-mblfplus-seed]") == 1 and ch.count("[data-mblfplus-title]") == 1, "the seed and the title")
             got = js_state(ch, "const b = m.requestBody(); return [b.input.eem_basis, JSON.stringify(b.input.categories)];")
             check(got == ["tensor", '{"meta:site":{"coding":"reference","reference":"b"}}'], f"the request carries the basis and the category ({got})")

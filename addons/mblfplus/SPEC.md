@@ -31,8 +31,55 @@ The numerics are the packages `mblfplus` and `bfp` (the simplified implementatio
 * The absorbance (optional) cleaned like the Corrections page, every `abs_step` nm in its range (default: the excitation range). A sample without a
   spectrum is left out when the absorbance is used.
 * Every mode is divided by the root mean square of its data (the priors know the scale).
-* **The basis**: the eigenfunctions of a squared-exponential Gaussian process with the quadrature weights of the grid, one length-scale per axis
-  (default 30 nm emission, 20 nm excitation, 30 nm absorbance), as many as keep 99.9 % of the prior variance, at most 60 (EEM) / 25 (absorbance).
+* **The basis**: the eigenfunctions of a Gaussian process with the quadrature weights of the grid, a separable kernel with one length-scale per axis,
+  as many as keep 99.9 % of the prior variance, at most 60 (EEM) / 25 (absorbance). Up to 1.1.0 the kernel was the squared exponential with given
+  length-scales (default 30 nm emission, 20 nm excitation, 30 nm absorbance); since 1.2.0 the data choose it (next item).
+* **The basis chosen from the data** (1.2.0; `core/gpchoice.py`), separately for the EEM and the absorbance:
+  * **Code reused, not copied.** The kernels (`KERNELS`, `kernel_points`), the eigenproblem (`gp.kl_eigen`, dense, on the points of the mode with the
+    model's own quadrature weights; `gp.axis_kl` for the axes of the tensor basis), the domain (`Domain`, `coarsen`) and the start of the search
+    (`hyper.variogram_estimate`) are FluoViz's Functional PCA code, the code the add-ons mblf, autoencoders and som build their bases with (FluoViz
+    1.3.2, unchanged since). Not reused: `hyper.ml_estimate`, which keeps only the pixels observed in every sample (with a minimum coverage of 0.5 and
+    per-sample cut-out regions that can be most of the domain); and the vendored `mblfplus.fit_gp`, which is isotropic and knows two kernels.
+  * **Kernel properties by maximum marginal likelihood**, every sample on the points it has: the samples as they are (not centred: the models have no
+    mean function, the basis must carry the curves themselves, and the fitted amplitude is then the scale of the latent functions of theorem D.1; centring
+    as the Functional PCA does moved the length-scales by a few per cent on the test data) are independent draws `y_i ~ N(0, a K(lengths) + s2 I)` on their observed points. Samples with the same observed points share one eigendecomposition of
+    `K` on those points, so for fixed length-scales the amplitude `a` and the noise `s2` are found at once (L-BFGS with the exact gradient); the
+    length-scales by Nelder-Mead on their logs (at most 60 evaluations per kernel), between the spacing of the points and twice their extent, from the
+    variogram estimate. On a coarse copy of the points (`Domain.coarsen`, at most `TARGET` = 400). At most `MAX_PATTERNS` = 10 groups of samples with
+    different observed points (one eigendecomposition each per evaluation); samples in smaller groups are left out of the choice only, said in a note.
+    A fitted length-scale at an end of the range searched gets a note.
+  * **The kernel** is the candidate of FluoViz's set (`se`, `matern52`, `matern32`, `exp`) with the highest maximised log-likelihood; all have the same
+    parameters (the length-scales, `a`, `s2`), so the likelihoods compare directly (as AIC or BIC would). Every candidate is reported with its length-scales
+    and its difference to the best.
+  * **The number of functions** by the truncation rule of Ursino, Epifani and Trovo ("A Bayesian latent factor approach for multimodal functional data",
+    section 3.5 and theorem D.1 of the supplementary material; not yet published, so not cited in the methods paragraph): with the kernel, the grid and
+    the weights fixed, the share of the eigenvalue sum left out by `p` functions, `sum_{j>p} xi_j / sum_{j<=r} xi_j`, equals the ratio of the prior expected
+    squared truncation error of the latent function (in the weighted norm) to its prior expected squared norm, and no other `p`-dimensional subspace has
+    a smaller error. So `p` = the fewest functions that keep at least `1 - delta` of the eigenvalue sum, `delta = 1 - energy` (default 0.001, the paper's
+    simulations), one share per measurement (`energy` for the EEM, `energy_abs` for the absorbance; a request of 1.1.0 with one `energy` uses it for
+    both); the denominator is the trace of `W^1/2 K W^1/2` (`sum w_j k(0)`, all `r` directions), not the sum of the eigenvalues computed. The paper
+    says the rule controls the prior approximation error on the points, not the posterior error of a prediction; the help says it too. `max_basis` still
+    caps it (`source: cap`, with `needed`), and the one-click raise is unchanged. A test draws `h = B_r z` and checks the theorem numerically.
+  * **The truncation error against the noise** (`gpchoice.noise_check`; a check, never applied by itself). The same theorem gives the absolute prior
+    expected squared error per point, `alpha sum_{j>p} xi_j` (the weights sum to one). With `alpha` estimated by the fitted amplitude `a` and the noise by
+    the fitted `s2`, `choice.noise` = `{error_sd, noise_sd, above_noise, delta_noise}`, `delta_noise` = `s2 / a` rounded down to one significant figure
+    (at least 1e-5). When the error is above the noise and the rule set the size, `/check` returns a `suggest` entry `{key: energy | energy_abs, value:
+    1 - delta_noise, text}` and the sentence of the choice says it; the page offers it in one click, like the raise. Why: the absorbance of the test data
+    (noise 2.9e-4 AU, curves of about 0.05 AU) gets a fitted length-scale of 46 nm, and at delta = 0.1 % its 5 functions leave out about 1e-3 AU, so the
+    basis check called it too smooth (residual 1.9 times the noise); at the offered 0.004 % it has 7 functions and the check passes (ratio 0.75 against
+    0.75 expected). The EEM of the same data is well below its noise (8e-3 against 3.3e-2). The default stays the paper's 0.1 %: the rule is the paper's,
+    the comparison with the noise only advises.
+  * **Overrides.** `kernel` / `abs_kernel` (`auto` or a kernel), `lengths` / `abs_lengths` (`auto` or `given`: the numbers `em_lengthscale`, ...),
+    `n_basis` / `n_basis_abs` (null = the rule, or a number). The kernel alone can be chosen at given length-scales. A request of 1.1.0 (a length-scale
+    given and none of the four choices) reads as before: `se`, given.
+  * **Small data sets.** Fewer than `MIN_SAMPLES` = 4 samples with data: the given (default) kernel and length-scales, with a note. The caps of the
+    numbers of functions stay, so short fitted length-scales cannot make a fit explode.
+  * **Cost**: on the test data (24 samples, 302 EEM points) the four kernels take about 1.5 s; the absorbance a fraction of that; the prepared data are
+    cached, so `/check`, `/basis-preview` and the fit share it.
+  * **Where it shows.** `ModeInfo.choice` = `{kernel, lengths, kernel_source, lengths_source, candidates, n_samples, n_points, left_out, notes,
+    truncation: {rule, n, source, captured, left, needed, delta}}`, in `/check` `modes[].choice` with a sentence per mode (`chosen`), in the payload
+    (`grid[].choice`; a model of 1.1.0 has none and reads as before), the diagnostics export, the methods paragraph (with Rasmussen and Williams 2006 for the
+    marginal likelihood) and the tab Basis of step 8.
   When the cap binds, the check reports how many functions would be `needed` and `/check` returns a `suggest` entry (`{key: max_basis | max_basis_abs,
   value, text}`); the page offers a one-click raise (never automatic; at most 120).
 * **The basis of the EEM** (`input.eem_basis`, 1.1.0, review item 25; `core/data.TensorBasis`):
@@ -45,7 +92,8 @@ The numerics are the packages `mblfplus` and `bfp` (the simplified implementatio
     400, enough for all but 1e-6 of the variance) is rotated into the eigenbasis of the kernel on the points with their quadrature weights
     (`W^1/2 F = U s V'`, basis `F V`, eigenvalues `s^2`, cost M q^2): the result is orthogonal on the domain and matches the GP basis on the points (tested:
     B B' agrees within 2 %, the same number of functions). Nothing of size M x M is decomposed, so the grid may be denser: at most
-    `MAX_PIXELS_TENSOR` = 8000 points. The limit is set by the Stan data, not the basis: the engine writes three arrays of size D x M x p (the basis, the
+    `MAX_PIXELS_TENSOR` = 8000 points. Since 1.2.0 the one-dimensional eigenfunctions are those of the chosen kernel (`gp.axis_kl`), and the truncation
+    on the domain uses the trace of the kernel with the weights as the total (before, the sum of the eigenvalues of the pool, a hair smaller). The limit is set by the Stan data, not the basis: the engine writes three arrays of size D x M x p (the basis, the
     latent basis and the projection) and the pixel-wise likelihood costs time in proportion to M, so 8000 points with 60 functions is about 8 times the
     data and time of a 1000-point fit;
   * the package takes the basis as a matrix (`FunctionalData.set_basis`), so no change to the packages was needed; a saved model stores the matrix, so it
@@ -53,8 +101,9 @@ The numerics are the packages `mblfplus` and `bfp` (the simplified implementatio
     n_basis}`;
   * **FPCA of the samples is not offered.** In both models a class is the exponential of a latent surface in the span of the basis (`latent_basis`), so the
     basis must describe log-surfaces, not the data. The eigenfunctions of an FPCA of the samples are close to zero wherever the samples have little signal,
-    so every class would be held to the same value (a floor) there, whatever its shape; the FPCA has few functions; and it would use the data twice (in
-    the prior and in the likelihood). The GP and tensor bases are priors that do not see the data.
+    so every class would be held to the same value (a floor) there, whatever its shape; the FPCA has few functions; and it would take whole shapes from
+    the data (in the prior and in the likelihood). Since 1.2.0 the GP and tensor bases take a few numbers from the data (the kernel and its length-scales:
+    empirical Bayes, as the paper's simulations do), not shapes; given values make them priors that do not see the data, as before.
 * **The basis check** (`mblfplus.basis_adequacy`): the residual of the least-squares basis fit against the noise the priors expect. A basis smoother than
   the narrowest band makes the residual look like proportional noise and inflates it; the check says so before the fit and on the result.
 * Covariates: numeric variables (metadata, results), centred and divided by their SD; samples without them are left out.
@@ -84,7 +133,8 @@ The draws are thinned per chain to at most `keep` (default 400) before they leav
 max_treedepth, keep}, "input": {absorbance, partial, covariates, categories, eem_basis, grid, basis, abs_range, em_range, ex_range, min_coverage}, "seed",
 "allow_few_samples", "loo", "title", "replace"}`, checked in plain English. `em_range`, `ex_range` (1.1.0): `[lo, hi]` nm or null (the whole axis);
 `min_coverage` (1.1.0): 0.05 to 1, default 0.5; all three are part of the cache key of the prepared data, and a request of 1.0 without them reads as before. `categories` (1.1.0): `{key: {coding: reference | sum, reference: level | null}}` for keys of `covariates`;
-`eem_basis` (1.1.0): `gp` | `tensor`.
+`eem_basis` (1.1.0): `gp` | `tensor`. `basis` (1.2.0): also `kernel`, `abs_kernel` (`auto` | `se` | `matern52` | `matern32` | `exp`), `lengths`,
+`abs_lengths` (`auto` | `given`), `n_basis`, `n_basis_abs` (null | a number); `/defaults` gives them as `basis_choices` and `basis_counts` (section 2).
 `loo` (1.1.0): compute the leave-one-out after sampling (true / false; null or absent = `LOO_DEFAULT` of the preset, on for all three: section 5b).
 Presets: quick (2 chains, 300 + 300), standard (4, 1000 + 1000), thorough (4, 2000 + 2000). Default b_tau = 0.02 (see the package: on the raw scale a
 looser prior lets each sample's own deviation absorb a whole class).
@@ -262,8 +312,9 @@ The page is a row of nine steps, like the Functional PCA page and the add-ons mb
 the page's own state through `provideFpca(ctx)`, `web/components/PlusState.js`): **1 · What to model** (the measurements, "Use samples that lack the
 absorbance", the covariates and categories, the samples used and those left out with the reason; "Use the recommended settings"), **2 · Domain** (the
 ranges, the minimum coverage and the grid spacings with the picture of the points against the limit of the basis, `POST /domain`), **3 · Basis** (the
-basis of the EEM, its length-scales and size, "Does the basis resolve the data?" from `POST /check` with the one-click raise, the first basis functions
-from `POST /basis-preview`), **4 · Model and sampler** (MvtBLF+ or BFP with the link, the slack, h and the dark classes, the number of classes, the
+basis of the EEM; 1.2.0: per measurement the kernel, the length-scales and the number of functions, each chosen from the data or given, and "What the
+data chose" with the candidates and "Keep these as given values"; "Does the basis resolve the data?" from `POST /check` with the one-click raise, the
+first basis functions from `POST /basis-preview`), **4 · Model and sampler** (MvtBLF+ or BFP with the link, the slack, h and the dark classes, the number of classes, the
 measurement error and its priors, the other priors, the presets and Advanced, the leave-one-out switch; the scan card of section 5b), **5 · Fit** (the
 engine card, "What will be fitted" with a button back to the step of every choice, the seed and the title, Fit / Cancel with the progress; step 6 opens
 when the fit ends), **6 · Results** (tabs Classes, Scores, Covariates, Measurement error, Samples; the box "What this cannot tell you"), **7 · Prediction**
@@ -348,7 +399,9 @@ scan and "Fit this one", saving the model and applying it on the Saved models pa
 600 px, the domain with a narrower emission range, the basis preview, the predictions both ways and the samples not in the fit in step 7, the checks in
 their tabs, and the convergence of the saved model read in the words of the fit's own verdict). `tests/test_domain_api.py` (1.1.0, the page in steps: the
 new request fields, `/domain` against `/check` with and without ranges, the limit of the basis, the minimum coverage, `/basis-preview`),
-`tests/test_help_mblfplus.py` (every bold label of `docs/ui.md` on the page, every interface word of the guide in it, the nine steps in the stepper, the
+`tests/test_gpchoice.py` (1.2.0: the kernel and its length-scales recovered from draws of a squared-exponential and a Matern 3/2 process, samples
+with gaps counted on their points, every choice given, the defaults with few samples, theorem D.1 checked numerically, a request of 1.1.0 giving the basis of
+1.1.0, the tensor basis of any kernel, the routes and the methods), `tests/test_help_mblfplus.py` (every bold label of `docs/ui.md` on the page, every interface word of the guide in it, the nine steps in the stepper, the
 contract and the guide) and `tests/test_caveats_mblfplus.py` (every chart and picture of a result carries the caveats).
 
 1.1.0 items 19, 23 and 25: `tests/test_phase4_core.py` (the tensor basis is the eigenbasis of the separable kernel, its cap, a denser grid, a fit on it

@@ -40,8 +40,15 @@ or of a pasted OpenFluor table, with its 90 % interval over the posterior, the c
 **The measurement error** is learned from the data: a floor for small signals and a share of the signal for large ones. The page shows what was learned
 against what instruments usually give. The priors can be changed in step 4 when you know your instrument.
 
+**The basis** (step 3) is chosen from your data unless you say otherwise: for the EEM and for the absorbance, the kernel (squared exponential, Matern
+5/2, Matern 3/2 or exponential) and its length-scales are those under which the measured samples are most likely, every sample counted on the points it
+has (regions cut out of some samples do no harm), and the number of functions is the fewest that leave out at most 0.1 % of the prior variance (the
+expected relative error of cutting the basis). *What the data chose* shows the choice, how much better the chosen kernel fits than the others, and a
+button that keeps it as given values; every choice can be given instead. With fewer than 4 samples the defaults are used. When what the basis leaves
+out is larger than the noise of the data (clean absorbance spectra often are), the page offers a smaller share for that measurement in one click.
+
 **Before fitting**, step 1 says how many samples enter, step 2 how many points, and step 3 whether the basis follows the narrowest bands (if it does not,
-shorten the length-scales); step 5 sums everything up in *What will be fitted*, with a button back to the step of every choice. The first fit asks to prepare the Stan engine (about 450 MB, once; when the add-on Multimodal latent factors already has it, it is used). When the basis stops at its largest
+give shorter length-scales or allow more functions); step 5 sums everything up in *What will be fitted*, with a button back to the step of every choice. The first fit asks to prepare the Stan engine (about 450 MB, once; when the add-on Multimodal latent factors already has it, it is used). When the basis stops at its largest
 number of functions, step 3 offers to raise it in one click. In step 3, the basis of the EEM can be the Gaussian process on the grid (at most 2500 points) or
 a tensor product of emission and excitation functions, which allows grids of up to 8000 points. *Use the recommended settings* (step 1) fills steps 1 to 4 with a safe first request and opens step 5.
 A quick fit of 30 samples takes several minutes; a standard one can take an hour or more. Fit again with more draws when the checks fail.

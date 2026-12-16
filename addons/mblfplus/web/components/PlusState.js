@@ -86,6 +86,7 @@ export function prime(d, force = false) {
   const s = P.set;
   const fill = (to, from, f = (x) => x) => { for (const [k, v] of Object.entries(from || {})) if (force || to[k] === undefined) to[k] = f(v.default); };
   fill(s.priors, d.priors); fill(s.grid, d.grid); fill(s.basis, d.basis); fill(s.bfp, d.bfp);
+  fill(s.basis, d.basis_choices); fill(s.basis, d.basis_counts);              // 1.2.0: the kernel, the length-scales and the number of functions (auto / null = from the data)
   for (const [m, keys] of Object.entries(d.noise_priors || {})) { if (!s.noise_priors[m]) s.noise_priors[m] = {}; fill(s.noise_priors[m], keys, short); }
   const r = d.request || {};
   if (!P.primed && !P.restored) {
@@ -111,6 +112,13 @@ function noisePriors(s) {
   return out;
 }
 
+/** The basis of the request: a number of functions that is not a number is null (the truncation rule). */
+function basisOf(b) {
+  const out = { ...b };
+  for (const k of ['n_basis', 'n_basis_abs']) out[k] = Number.isFinite(Number(out[k])) && out[k] !== null && out[k] !== '' ? Math.round(Number(out[k])) : null;
+  return out;
+}
+
 /** The request of /check and /fit (the API of the add-on). */
 export function requestBody(s = P.set) {
   const n = Number;
@@ -128,7 +136,7 @@ export function requestBody(s = P.set) {
   const categories = Object.fromEntries(Object.entries(s.categories || {}).filter(([k]) => s.covariates.includes(k))
     .map(([k, v]) => [k, { coding: v.coding || 'reference', reference: v.coding === 'sum' ? null : (v.reference ?? null) }]));
   const pair = (on, lo, hi) => (on && Number.isFinite(lo) && Number.isFinite(hi) ? [n(lo), n(hi)] : null);
-  const input = { absorbance, partial: absorbance && !!s.partial, covariates: s.covariates.slice(), categories, eem_basis: s.eem_basis || 'gp', grid: { ...s.grid }, basis: { ...s.basis },
+  const input = { absorbance, partial: absorbance && !!s.partial, covariates: s.covariates.slice(), categories, eem_basis: s.eem_basis || 'gp', grid: { ...s.grid }, basis: basisOf(s.basis),
     abs_range: absorbance ? pair(s.absRange, s.abs_lo, s.abs_hi) : null, em_range: pair(s.emRange, s.em_lo, s.em_hi), ex_range: pair(s.exRange, s.ex_lo, s.ex_hi),
     min_coverage: Number.isFinite(Number(s.min_coverage)) ? n(s.min_coverage) : 0.5 };
   return { model, sampler, input, seed: Math.round(n(s.seed)), allow_few_samples: !!s.allow_few, loo: s.loo !== false, title: String(s.title || '').trim() };
@@ -153,6 +161,8 @@ export function settingsFromParams(p) {
   if (Array.isArray(inp.em_range)) { s.emRange = true; [s.em_lo, s.em_hi] = inp.em_range; }
   if (Array.isArray(inp.ex_range)) { s.exRange = true; [s.ex_lo, s.ex_hi] = inp.ex_range; }
   s.min_coverage = inp.min_coverage ?? 0.5;
+  const b = inp.basis || {};
+  if (!('kernel' in b) && ['em_lengthscale', 'ex_lengthscale', 'abs_lengthscale'].some((k) => k in b)) Object.assign(s.basis, { kernel: 'se', abs_kernel: 'se', lengths: 'given', abs_lengths: 'given' });   // a model of 1.1.0
   return s;
 }
 

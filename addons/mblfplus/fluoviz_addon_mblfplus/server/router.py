@@ -37,7 +37,7 @@ from fluoviz.server.helpers import attachment_headers
 
 from ..core import engine as E
 from ..core import summaries as SM
-from ..core.spec import (BASIS, BFP_SETTINGS, CODINGS, EEM_BASES, EEM_BASIS_WORDS, GRID, KIND_WORDS, LOO_DEFAULT, MAX_DARK, MAX_DESIGN, MAX_K, MAX_LEVELS, MAX_PIXELS, MIN_COVERAGE,
+from ..core.spec import (BASIS, BASIS_CHOICES, BASIS_COUNTS, BFP_SETTINGS, CODINGS, EEM_BASES, EEM_BASIS_WORDS, GRID, KIND_WORDS, LOO_DEFAULT, MAX_DARK, MAX_DESIGN, MAX_K, MAX_LEVELS, MAX_PIXELS, MIN_COVERAGE,
                          MAX_PIXELS_TENSOR, MAX_SCAN_FITS, MAX_SCAN_K, MAX_SEEDS, MIN_PER_LEVEL, NOISE_PRIORS, PRESETS, PRIORS, SAFE_BASIS, Config, ScanSpec, SpecError)
 from . import comparison, exports, fitjob, prep, projection as PJ, scanjob
 from .methods import methods_text, references
@@ -133,6 +133,8 @@ def defaults():
             "grid": {k: {"default": v[0], "min": v[1], "max": v[2]} for k, v in GRID.items()},
             "min_coverage": {"default": MIN_COVERAGE[0], "min": MIN_COVERAGE[1], "max": MIN_COVERAGE[2]},
             "basis": {k: {"default": v[0], "min": v[1], "max": v[2], "label": v[3]} for k, v in BASIS.items()},
+            "basis_choices": {k: {"default": v[0], "label": v[2], "options": [{"value": o, "label": lab} for o, lab in v[1].items()]} for k, v in BASIS_CHOICES.items()},
+            "basis_counts": {k: {"default": None, "min": v[0], "max": v[1], "label": v[2]} for k, v in BASIS_COUNTS.items()},
             "safe_basis": SAFE_BASIS, "loo_default": LOO_DEFAULT,
             "scan": {"max_K": min(MAX_SCAN_K, MAX_K), "max_seeds": MAX_SEEDS, "max_fits": MAX_SCAN_FITS},
             "request": Config(absorbance=n_abs > 0).to_dict() | {"sampler": {"preset": "standard"}},
@@ -199,6 +201,14 @@ def check(body: dict):
         elif i.at_cap and i.name == "absorbance" and cfg.basis["max_basis_abs"] < BASIS["max_basis_abs"][2]:
             n = int(min(max(i.needed, cfg.basis["max_basis_abs"] + 1), BASIS["max_basis_abs"][2]))
             suggest.append({"key": "max_basis_abs", "value": n, "text": f"Raise the largest number of basis functions of the absorbance to {n}."})
+    for i in prepared.info:                                                       # 1.2.0: the truncation error above the noise the data show (theorem D.1)
+        nc = (i.choice or {}).get("noise") or {}
+        tr = (i.choice or {}).get("truncation") or {}
+        key = "energy" if i.name == "fluorescence" else "energy_abs"
+        if nc.get("above_noise") and tr.get("source") == "rule" and 1.0 - nc["delta_noise"] > cfg.basis[key] + 1e-12:
+            v = float(min(1.0 - nc["delta_noise"], BASIS[key][2]))
+            suggest.append({"key": key, "value": v, "text": f"Leave out at most {100 * (1 - v):.2g} % of the prior variance of the {'EEM' if i.name == 'fluorescence' else 'absorbance'} "
+                            f"basis (now {100 * (1 - cfg.basis[key]):.2g} %): what the basis leaves out would then be no larger than the noise of the data."})
     if prepared.N < 10:
         words.append(f"Only {prepared.N} samples have what the model needs.")
     for a in prepared.adequacy:
@@ -210,7 +220,9 @@ def check(body: dict):
     basis = {"value": cfg.eem_basis, "label": EEM_BASES[cfg.eem_basis], "words": EEM_BASIS_WORDS[cfg.eem_basis],
              "max_points": MAX_PIXELS_TENSOR if cfg.eem_basis == "tensor" else MAX_PIXELS, "n_points": int(eem.index.shape[0]) if eem is not None else None,
              "n_basis": int(eem.n_basis) if eem is not None else None}
-    return {**prepared.public(), "eem_basis": basis, "warnings": words, "suggest": suggest, "ok_to_fit": prepared.N >= 5}
+    from ..core.gpchoice import choice_text
+    chosen = [{"name": i.name, "text": choice_text(i.name, i.choice)} for i in prepared.info if i.choice]
+    return {**prepared.public(), "eem_basis": basis, "chosen": chosen, "warnings": words, "suggest": suggest, "ok_to_fit": prepared.N >= 5}
 
 
 # ----------------------------------------------------------------------------- fitting

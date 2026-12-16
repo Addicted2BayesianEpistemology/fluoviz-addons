@@ -36,8 +36,9 @@
 ## Step 3 · Basis
 
 * Card **Basis of the EEM**: **Gaussian process on the grid** / **Tensor product (emission x excitation)** with a sentence each.
-* Card **Length-scales and size**: the fields of `/defaults` (for example "The largest number of basis functions of the EEM"), **The basis back to the defaults**.
-* Card **Does the basis resolve the data?**: the table **Measurement** / **Points** / **Basis functions** / **Length-scales (nm)** / **Prior variance kept** / **Residual / expected** / **Resolves the data** with the verdicts **resolves the data**, **too smooth for the data**, **no check (too little signal)**; when the basis stops at its largest number, a button that raises it (its words come from the server: "Raise the largest number of basis functions of the EEM to N").
+* Card **Kernel, length-scales and size** (1.2.0): for **Fluorescence (EEM)** and, with the absorbance, **Absorbance**: **Kernel** (**Chosen from the data**, or a kernel by the words of `/defaults` `basis_choices`: "Squared exponential (infinitely smooth)", "Matern 5/2 (twice differentiable)", "Matern 3/2 (once differentiable)", "Exponential (continuous, rough)"), **Length-scales** (**Fitted to the data** / **Given**, with the length-scale fields when given), **Number of functions** (**By the truncation rule** / **Given**, with "The number of basis functions of the EEM" when given, else **Share of the prior variance left out (delta)** for that measurement and "The largest number of basis functions of the EEM"); **The basis back to the defaults**.
+* Card **What the data chose** (from `/check`): per measurement a sentence (the kernel, how much better it fits than the next, the length-scales, the samples and points, the number of functions and the share they leave out), a table **Kernel** / **Length-scales (nm)** / **Functions** / **Prior variance left out**, the table **Candidate kernel** / **Length-scales (nm)** / **Log-likelihood against the best**, the notes (too few samples, a length-scale at the end of the range, samples left out of the choice), and **Keep these as given values**.
+* Card **Does the basis resolve the data?**: the table **Measurement** / **Points** / **Basis functions** / **Kernel** / **Length-scales (nm)** / **Prior variance kept** / **Residual / expected** / **Resolves the data** with the verdicts **resolves the data**, **too smooth for the data**, **no check (too little signal)**; when the basis stops at its largest number, a button that raises it (its words come from the server: "Raise the largest number of basis functions of the EEM to N"); when what the basis leaves out is larger than the noise the data show, a button with a smaller share left out for that measurement (its words also come from the server).
 * Card **The first basis functions**: six EEM functions with their share of the prior variance, and the chart **The first basis functions of the absorbance**.
 
 ## Step 4 · Model and sampler
@@ -53,7 +54,7 @@
 
 * Card **The Stan engine**: its state, **Prepare the Stan engine (about N MB, once)**, **Cancel**, **Remove the Stan engine**.
 * Card **Fit**: **Random seed**, **Title of the result**, **Fit on fewer than 10 samples anyway** (when needed), **Fit the model**, **Cancel the fit** (while it runs), the progress of the chains, the reason when the button is off.
-* Card **What will be fitted**: the rows **Measurements**, **Covariates**, **Domain**, **Basis of the EEM**, **Model**, **Measurement error**, **Sampling**, each with a button back to its step; the problems of steps 1 to 4 with **Go to step** N; **Samples used** and the points and basis functions of every measurement; the table of step 3.
+* Card **What will be fitted**: the rows **Measurements**, **Covariates**, **Domain**, **Basis of the EEM**, **Kernels and length-scales**, **Model**, **Measurement error**, **Sampling**, each with a button back to its step; the problems of steps 1 to 4 with **Go to step** N; **Samples used** and the points and basis functions of every measurement; the table of step 3.
 * When the fit ends, step 6 opens.
 
 ## Steps 6 to 9 without a model
@@ -84,7 +85,7 @@ Tabs **Convergence** · **Leave-one-out** · **Basis** · **Stability** · **Ver
 
 * **Convergence**: the verdict, the table **Check** / **Value** / **Wanted**, the sampler line, for BFP the slack and h, **Do the chains agree?**.
 * **Leave-one-out**: **elpd (leave-one-out)**, **p_loo**, **Samples with Pareto k above 0.7**.
-* **Basis**: the table of the basis check of the fit.
+* **Basis**: the table of the basis check of the fit and (1.2.0) the table **Kernel** / **Length-scales (nm)** / **Functions** / **Prior variance left out** of every measurement, each with how it was chosen.
 * **Stability**: the scan open in step 4 (its verdict and checklist, and this model in it), or **Go to the scan (step 4)**.
 * **Versions**: what made the fit and its seed.
 

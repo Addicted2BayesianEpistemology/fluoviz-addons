@@ -21,8 +21,10 @@ import { runCheck, currentCheckKey, loadDomain, loadPreview, currentPreviewKey, 
 import { PlusStat, PlusSection, nTxt, pct, num, plural, img, arr, listWords } from './PlusCommon.js';
 import { PlusCategoryPicker } from './PlusCategories.js';
 import { PlusBasisChoice } from './PlusBasisChoice.js';
+import { PlusBasisSettings, PlusBasisChosen } from './PlusBasisKernel.js';
 
 const MODE_NICE = { fluorescence: 'Fluorescence (EEM)', absorbance: 'Absorbance' };
+const KERNEL_NICE = { se: 'Squared exponential', matern52: 'Matern 5/2', matern32: 'Matern 3/2', exp: 'Exponential' };
 
 /** The answer of POST /check for the current settings (null while it is being made or when the settings changed since). */
 export function useCheck() {
@@ -41,6 +43,7 @@ export function resetGroups(what) {
     if (g === 'noise_priors') {
       for (const [m, keys] of Object.entries(d.noise_priors || {})) for (const [k, v] of Object.entries(keys)) P.set.noise_priors[m][k] = typeof v.default === 'number' ? Number(v.default.toPrecision(4)) : v.default;
     } else for (const [k, v] of Object.entries(d[g] || {})) P.set[g][k] = v.default;
+    if (g === 'basis') for (const extra of ['basis_choices', 'basis_counts']) for (const [k, v] of Object.entries(d[extra] || {})) P.set.basis[k] = v.default;
   }
 }
 
@@ -259,8 +262,13 @@ export const PlusBasisTable = {
     const { fresh, ans } = useCheck();
     const adequacy = (name) => (ans.value ? (ans.value.adequacy || []).find((a) => a.name === name) : null);
     const resolves = (name) => { const a = adequacy(name); return !a ? '' : !a.informative ? 'no check (too little signal)' : a.adequate ? 'resolves the data' : 'too smooth for the data'; };
-    const apply = (sg) => { P.set.basis[sg.key] = sg.value; toast(`The largest number of basis functions is now ${sg.value}. A fit takes longer with more functions.`, 'info', '', 4000); };
-    return { P, fresh, ans, adequacy, resolves, apply, MODE_NICE, nTxt, pct, num };
+    const apply = (sg) => {
+      P.set.basis[sg.key] = sg.value;
+      toast(/^energy/.test(sg.key) ? `The basis now leaves out at most ${Number((100 * (1 - sg.value)).toPrecision(2))} % of the prior variance. More functions make a fit slower.`
+        : `The largest number of basis functions is now ${sg.value}. A fit takes longer with more functions.`, 'info', '', 4000);
+    };
+    const why = (sg) => (/^energy/.test(sg.key) ? 'What the basis leaves out is larger than the noise the data show.' : 'The basis stopped at its largest number of functions before it kept the share of the prior variance asked for.');
+    return { P, fresh, ans, adequacy, resolves, apply, why, MODE_NICE, KERNEL_NICE, nTxt, pct, num };
   },
   template: `
   <div class="col gap-8" data-mblfplus-basis-check>
@@ -268,17 +276,17 @@ export const PlusBasisTable = {
     <Callout kind="critical" v-if="fresh && P.check.error" data-mblfplus-check-error>{{ P.check.error }}</Callout>
     <template v-if="ans">
       <div class="table-wrap"><table class="table" data-mblfplus-check-table>
-        <thead><tr><th>Measurement</th><th>Points</th><th>Basis functions</th><th>Length-scales (nm)</th><th>Prior variance kept</th><th>Residual / expected</th><th>Resolves the data</th></tr></thead>
+        <thead><tr><th>Measurement</th><th>Points</th><th>Basis functions</th><th>Kernel</th><th>Length-scales (nm)</th><th>Prior variance kept</th><th>Residual / expected</th><th>Resolves the data</th></tr></thead>
         <tbody><tr v-for="m in ans.modes" :key="m.name" :data-mode="m.name">
           <td>{{ MODE_NICE[m.name] || m.name }}</td><td>{{ nTxt(m.n_points) }}</td><td>{{ m.n_basis }}<span v-if="m.at_cap" class="muted"> (the largest number)</span></td>
-          <td>{{ (m.lengthscales || []).map((x) => num(x, 3)).join(' × ') }}</td><td>{{ pct(m.captured, 2) }}</td>
+          <td>{{ KERNEL_NICE[(m.choice || {}).kernel || 'se'] }}</td><td>{{ (m.lengthscales || []).map((x) => num(x, 3)).join(' × ') }}</td><td>{{ pct(m.captured, 2) }}</td>
           <td>{{ adequacy(m.name) ? num(adequacy(m.name).ratio, 3) + ' / ' + num(adequacy(m.name).expected, 3) : '–' }}</td>
           <td :class="adequacy(m.name) && adequacy(m.name).informative ? (adequacy(m.name).adequate ? 'ok' : 'warn') : ''" :data-mblfplus-resolves="m.name">{{ resolves(m.name) || '–' }}</td></tr></tbody>
       </table></div>
       <Callout kind="warning" v-for="w in ans.warnings" :key="w" data-mblfplus-check-warning>{{ w }}</Callout>
       <div class="row wrap" v-for="sg in ans.suggest || []" :key="sg.key" style="align-items:center;gap:8px" data-mblfplus-suggest>
-        <span class="small">The basis stopped at its largest number of functions before it kept the share of the prior variance asked for.</span>
-        <button type="button" class="btn sm" :data-mblfplus-raise="sg.key" :title="sg.text" @click="apply(sg)">{{ sg.text.replace(/\\.$/, '') }}</button>
+        <span class="small">{{ why(sg) }}</span>
+        <button type="button" class="btn sm" style="white-space:normal;height:auto;text-align:left;max-width:100%" :data-mblfplus-raise="sg.key" :title="sg.text" @click="apply(sg)">{{ sg.text.replace(/\\.$/, '') }}</button>
       </div>
     </template>
   </div>`,
@@ -324,15 +332,15 @@ export const PlusBasisPreview = {
 
 export const PlusStepBasis = {
   name: 'PlusStepBasis',
-  components: { Icon, Field, NumField, Callout, FpcaFrame, FpcaExplain, PlusSection, PlusBasisChoice, PlusBasisTable, PlusBasisPreview },
+  components: { Icon, Field, NumField, Callout, FpcaFrame, FpcaExplain, PlusSection, PlusBasisChoice, PlusBasisTable, PlusBasisPreview, PlusBasisSettings, PlusBasisChosen },
   setup() {
     const s = computed(() => P.set);
     const d = computed(() => P.defaults);
-    const keys = computed(() => (d.value ? Object.keys(d.value.basis).filter((k) => s.value.absorbance || !/abs/.test(k)) : []));
-    const reset = () => { resetGroups(['basis']); s.value.eem_basis = 'gp'; toast('The basis is back to the defaults.', 'info', '', 3000); };
-    return { s, d, keys, reset,
-      DOES: 'Every class is built from smooth building blocks: the eigenfunctions of a Gaussian process (a squared-exponential kernel, one length-scale per axis), each scaled by its prior standard deviation, the smoothest first. A class is the exponential of a weighted sum of them, so it is non-negative everywhere. The length-scales say how fast a class can change along each axis; the share of the prior variance and the largest number say how many functions are kept. The basis is a prior: it does not see the data.',
-      CHECK: 'That the table says the basis resolves the data (what it cannot represent is no larger than the noise the priors expect). A basis too smooth for the narrowest band makes the residual look like proportional noise and inflates the measurement error: shorten the length-scales or allow more functions. When the basis stops at its largest number, the button below the table raises it. More functions make a fit slower.' };
+    const { ans } = useCheck();
+    const reset = () => { resetGroups(['basis']); s.value.eem_basis = 'gp'; toast('The basis is back to the defaults: the kernel, its length-scales and the number of functions are chosen from the data again.', 'info', '', 3000); };
+    return { s, d, ans, reset,
+      DOES: 'Every class is built from smooth building blocks: the eigenfunctions of a Gaussian process, each scaled by its prior standard deviation, the smoothest first. A class is the exponential of a weighted sum of them, so it is non-negative everywhere. By default the data choose the basis of each measurement: the kernel (squared exponential, Matern 5/2, Matern 3/2 or exponential) and its length-scales, one per axis, are those under which the measured samples are most likely (each sample on the points it has, so cut-out regions and gaps do no harm), and the number of functions is the fewest that leave out at most a share delta of the prior variance (0.1 %): that share is the expected relative error the truncation makes in a class. Each choice can be given instead.',
+      CHECK: 'What was chosen, and that the table says the basis resolves the data (what it cannot represent is no larger than the noise the priors expect). A basis too smooth for the narrowest band makes the residual look like proportional noise and inflates the measurement error: shorten the length-scales or allow more functions. When the basis stops at its largest number, the button below the table raises it. A rough kernel or short length-scales need more functions, and more functions make a fit slower. With few samples the choice rests on little: the page then says so and uses the defaults.' };
   },
   template: `
   <FpcaFrame :n="3">
@@ -341,13 +349,14 @@ export const PlusStepBasis = {
       <div class="col gap-12">
         <div class="card flat"><div class="card-head"><h3>Basis of the EEM</h3></div>
           <div class="card-body col gap-12"><PlusBasisChoice :settings="s" :defaults="d"/></div></div>
-        <div class="card flat"><div class="card-head"><h3>Length-scales and size</h3></div>
+        <div class="card flat"><div class="card-head"><h3>Kernel, length-scales and size</h3></div>
           <div class="card-body col gap-12">
-            <div class="mblfplus-fields" v-if="d"><Field v-for="k in keys" :key="k" :label="d.basis[k].label"><NumField v-model="s.basis[k]" :min="d.basis[k].min" :max="d.basis[k].max" :step="k === 'energy' ? 0.0001 : 1" small :data-mblfplus-basis="k"/></Field></div>
+            <PlusBasisSettings :ans="ans"/>
             <div><button type="button" class="btn sm quiet" data-mblfplus-basis-reset @click="reset">The basis back to the defaults</button></div>
           </div></div>
       </div>
       <div class="col gap-12">
+        <div class="card flat"><div class="card-head"><h3>What the data chose</h3></div><div class="card-body"><PlusBasisChosen :ans="ans"/></div></div>
         <div class="card flat"><div class="card-head"><h3>Does the basis resolve the data?</h3></div><div class="card-body"><PlusBasisTable/></div></div>
         <div class="card flat"><div class="card-head"><h3>The first basis functions</h3></div><div class="card-body"><PlusBasisPreview/></div></div>
       </div>

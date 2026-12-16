@@ -140,7 +140,12 @@ def test_engine_job_passes_the_settings_to_the_package():
 
 
 def test_the_basis_says_how_many_functions_it_needs():
-    X, A, ids, meta, cfg, m, info, has = _modes()
+    X, A, ids, meta = project_data()
+    full = np.isfinite(X).any(axis=0)
+    ie, ix = np.nonzero(full)
+    cfg = Config.from_dict({"input": {"basis": {"em_lengthscale": 30, "ex_lengthscale": 20}}})          # given length-scales (a request of 1.1.0): the cap of 60 binds
+    m, info, has = D.eem_mode(X[:, ie, ix], EM, EX, (ie, ix), "RU", cfg.grid, cfg.basis)
+    assert info.choice["kernel"] == "se" and info.choice["lengths_source"] == "given"
     assert info.at_cap and info.needed > info.n_basis == cfg.basis["max_basis"]
     bigger = dict(cfg.basis, max_basis=info.needed)
     full = np.isfinite(X).any(axis=0)
@@ -213,7 +218,7 @@ def test_summaries_of_a_fit_without_stan():
     row = pl["covariates"][0]["classes"][0]
     assert row["sets"] in ("prior", "data", "both") and row["feasible_low_band"]["q05"] <= row["feasible_low_band"]["q95"]
     assert row["feasible_low"] == pytest.approx(row["feasible_low_band"]["median"])
-    assert pl["sampler"]["keep"] == cfg.keep and pl["versions"]["addon"] == "1.1.0" and pl["versions"]["cmdstan"] == "2.36.0" and pl["versions"]["seed"] == cfg.seed
+    assert pl["sampler"]["keep"] == cfg.keep and pl["versions"]["addon"] == "1.2.0" and pl["versions"]["cmdstan"] == "2.36.0" and pl["versions"]["seed"] == cfg.seed
     assert summ["versions"] == pl["versions"] and summ["classes_used"] == 2
     ci = pl.get("component_images")
     if ci is not None:                                                                          # (FluoViz on the path)

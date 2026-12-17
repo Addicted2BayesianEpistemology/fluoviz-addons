@@ -24,7 +24,14 @@ Errors are plain-English 400 / 404 (`{"error": {"message"}}`).  Jobs return `{jo
 The basis (1.2.0, SPEC section 2): `kernel` / `abs_kernel` = `auto` (default: the candidate with the highest maximised marginal likelihood) | `se` | `matern52` | `matern32` | `exp`;
 `lengths` / `abs_lengths` = `auto` (default: fitted by maximum marginal likelihood) | `given` (then `em_lengthscale`, `ex_lengthscale`, `abs_lengthscale` in nm are used);
 `n_basis` / `n_basis_abs` = null (default: the truncation rule, the fewest functions that keep `energy` = 1 - delta of the prior variance (`energy_abs` for the absorbance, which a request with `energy` alone takes from it), at most `max_basis` /
-`max_basis_abs`) or a whole number (exactly that many).  A basis that gives a length-scale and none of `kernel`, `abs_kernel`, `lengths`, `abs_lengths` is a request of
+`max_basis_abs`) or a whole number (exactly that many); `scale` = `latent` (default, 1.4.0: the kernel is chosen on the logarithms of the samples, the scale of the
+classes' log-shapes, and the rule's number is raised to the fewest functions that resolve the samples down to their measurement error) | `data` (as up to 1.3.0: the
+samples as draws of the process on the data scale).  A basis that names any setting but not `scale` is a request of an earlier version and reads as `data`, so it gives the same basis.  `/check` `modes[].choice` then has `scale`, `latent_amp`, and `truncation.source` may be `samples` (with `truncation.resolve`: `{n, counts, ratio, limit}`); `/basis-preview` `views` has `scale` and `amp`, and on the latent scale `draws` are class shapes with unit weighted sum and `samples` are divided by theirs.
+
+1.4.0 (the theory audit, SPEC section 9): `cost` (in `/domain` and `/check`) has `modes` `[{name, points, basis}]` and `basis_known` (the work is samples x points x
+(functions + classes) x iterations); the result's variables add `mblfplus_logc<k>` / `mblfplus_logd<k>` with `_sd`; `loo` adds `is_ess_median`, `is_ess_min`,
+`importance_used`, `n_low_ess`, `n_raised`; a class of BFP has `yield.units` and `slack_logvar_share` next to `slack_share` (now the share of the light the
+slack moves); covariate rows add `strict_low` / `strict_high` and the scan's `feasible` adds `strict_median` (exact non-negativity, next to the bounds within the noise).  A basis that gives a length-scale and none of `kernel`, `abs_kernel`, `lengths`, `abs_lengths` is a request of
 1.1.0 and reads as it did: the squared-exponential kernel with the length-scales given.
 
 ## 2. Routes

@@ -41,13 +41,15 @@ or of a pasted OpenFluor table, with its 90 % interval over the posterior, the c
 against what instruments usually give. The priors can be changed in step 4 when you know your instrument.
 
 **The basis** (step 3) is chosen from your data unless you say otherwise: for the EEM and for the absorbance, the kernel (squared exponential, Matern
-5/2, Matern 3/2 or exponential) and its length-scales are those under which the measured samples are most likely, every sample counted on the points it
-has (regions cut out of some samples do no harm), and the number of functions is the fewest that leave out at most 0.1 % of the prior variance (the
-expected relative error of cutting the basis). *What the data chose* shows the choice, how much better the chosen kernel fits than the others, and a
+5/2, Matern 3/2 or exponential) and its length-scales are those under which the logarithms of the measured samples are most likely, because the model makes
+every class the exponential of a smooth function (since 1.4.0; the size of a sample does not matter, and its measurement error is carried through the
+logarithm), every sample counted on the points it has (regions cut out of some samples do no harm). The number of functions is the fewest that leave out at
+most 0.1 % of the prior variance of those functions (the expected relative error of cutting the basis), raised when needed so that the basis also resolves
+your samples down to their measurement error. Models fitted before 1.4.0 keep the choice they had. *What the data chose* shows the choice, how much better the chosen kernel fits than the others, and a
 button that keeps it as given values; every choice can be given instead. With fewer than 4 samples the defaults are used. When what the basis leaves
 out is larger than the noise of the data (clean absorbance spectra often are), the page offers a smaller share for that measurement in one click. Five views under each measurement
-let you judge the choice by eye and follow every change you make: how well each kernel fits, the semivariogram of your samples against each kernel's curve, draws of
-the fitted process next to real samples, the share left out against the number of functions, and the residual of every sample against the noise.
+let you judge the choice by eye and follow every change you make: how well each kernel fits, the semivariogram of your samples against each kernel's curve, class
+shapes drawn from the model's prior next to real samples (both with unit area), the share left out against the number of functions, and the residual of every sample against the noise.
 
 **Before fitting**, step 1 says how many samples enter, step 2 how many points, and step 3 whether the basis follows the narrowest bands (if it does not,
 give shorter length-scales or allow more functions); step 5 sums everything up in *What will be fitted*, with a button back to the step of every choice. The first fit asks to prepare the Stan engine (about 450 MB, once; when the add-on Multimodal latent factors already has it, it is used). When the basis stops at its largest
@@ -59,7 +61,8 @@ After sampling, every fit computes its **leave-one-out** (switch it off in step 
 tab Samples lists the samples the model finds most surprising, and step 8 says how many samples have a Pareto k above 0.7 (their held-out
 numbers are rough) and whether the chains found the same classes.
 
-The scores are published as variables, with their units (`mblfplus_c1`, its uncertainty `mblfplus_c1_sd`, dark classes `mblfplus_d1`,
+The scores are published as variables, with their units (`mblfplus_c1`, its uncertainty `mblfplus_c1_sd`, dark classes `mblfplus_d1`, their logarithms
+`mblfplus_logc1`, which the clustering gets because the model has the scores log-normal,
 `mblfplus_misfit`, and with the leave-one-out `mblfplus_loo`, how typical each sample is, and `mblfplus_pareto_k`) for the other pages. Step **9 · Use** lists them, sends the scores to the clustering page, offers every download (scores, classes,
 spectra, the OpenFluor file for BFP, covariate effects, measurement error, checks, fitted samples, the posterior draws), each with a notes file, and writes a methods paragraph with
 references and the versions used. The page remembers its settings, the open model, the scan and the step per project.

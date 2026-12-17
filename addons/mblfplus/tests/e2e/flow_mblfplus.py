@@ -256,7 +256,7 @@ def main() -> int:
             # 1.2.0: the kernel, the length-scales and the number of functions chosen from the data, each of them can be given
             ch.wait("document.querySelector('[data-mblfplus-chosen=\"fluorescence\"]') && document.querySelector('[data-mblfplus-chosen=\"absorbance\"]')", 90, "what the data chose")
             check(ch.count('[data-mblfplus-candidates="fluorescence"] tbody tr') == 4, "the four candidate kernels of the EEM")
-            check("fits the data best" in ch.text('[data-mblfplus-chosen="fluorescence"]'), "the sentence of the choice")
+            check("fits the log-shapes of the samples best" in ch.text('[data-mblfplus-chosen="fluorescence"]'), "the sentence of the choice (1.4.0: on the latent scale)")
             # the views that let a person judge the choice: every one draws, for the EEM and for the absorbance
             ch.wait("document.querySelector('[data-mblfplus-view-pick=\"fluorescence\"]') && document.querySelector('[data-mblfplus-view-pick=\"absorbance\"]')", 60, "the views of the basis")
             for mode in ("fluorescence", "absorbance"):
@@ -265,6 +265,7 @@ def main() -> int:
             seg(ch, '[data-mblfplus-view-pick="fluorescence"]', "Draws")
             ch.wait("document.querySelectorAll('[data-mblfplus-views=\"fluorescence\"] .mblfplus-parts > div').length === 6", 30, "the draws and the samples of the EEM")
             check(ch.count('[data-mblfplus-views="fluorescence"] .mblfplus-parts > div') == 6, "three samples and three draws of the EEM")
+            check("Class shapes drawn from the prior" in ch.text('[data-mblfplus-views="fluorescence"]'), "the draws are class shapes from the model's prior (1.4.0)")
             shot(ch, "03-views-draws")
             seg(ch, '[data-mblfplus-view-pick="absorbance"]', "Truncation")
             time.sleep(0.8)
@@ -280,8 +281,15 @@ def main() -> int:
             shot(ch, "03-views-eem-variogram")
             check(ch.count("[data-mblfplus-kernel]") == 2 and ch.count("[data-mblfplus-lengths]") == 2 and ch.count("[data-mblfplus-count]") == 2 and ch.count("[data-mblfplus-delta]") == 2,
                   "a kernel, length-scales and a number of functions for each measurement, and delta")
-            # the absorbance of the test data is so clean that 0.1 % of its prior variance is more than its noise: the page offers a smaller share, by one click
-            ch.wait("document.querySelector('[data-mblfplus-raise=\"energy_abs\"]')", 60, "the offer of a smaller share left out for the absorbance")
+            # 1.4.0: the basis is chosen on the scale of the log-shapes and resolves the samples; the views say so
+            sc = js_state(ch, "return m.P.check.ans.modes.map((x) => [x.name, x.choice.scale, x.choice.truncation.source, x.n_basis, x.choice.truncation.rule]);")
+            check(all(x[1] == "latent" and x[3] >= (x[4] or 0) for x in sc), f"the basis chosen on the latent scale, at least the rule's number ({sc})")
+            check(ch.count("[data-mblfplus-scale-data]") == 0, "no note of an earlier version on the latent scale")
+            # the data scale of 1.3.0 (a model of an earlier version): the note, and the clean absorbance asks for a smaller share, offered by one click
+            js_state(ch, "m.P.set.basis.scale = 'data'; return true;")
+            ch.wait("document.querySelector('[data-mblfplus-scale-data]')", 10, "the note of the data scale")
+            shot(ch, "03-basis-data-scale")
+            ch.wait("document.querySelector('[data-mblfplus-raise=\"energy_abs\"]')", 90, "the offer of a smaller share left out for the absorbance")
             ch.click('[data-mblfplus-raise="energy_abs"]')
             time.sleep(0.4)
             got = js_state(ch, "return [m.P.set.basis.energy_abs, m.P.set.basis.energy];")
@@ -289,6 +297,13 @@ def main() -> int:
             ch.wait("!document.querySelector('[data-mblfplus-raise=\"energy_abs\"]') && document.querySelector('[data-mblfplus-check-table] tbody tr')", 90, "the check with the smaller share")
             check("too smooth" not in ch.text("[data-mblfplus-basis-check]"), "with it the basis of the absorbance resolves the data")
             shot(ch, "03-basis-delta")
+            ch.click("[data-mblfplus-scale-latent]")
+            time.sleep(0.4)
+            check(js_state(ch, "return m.P.set.basis.scale;") == "latent" and ch.count("[data-mblfplus-scale-data]") == 0, "back to the latent scale by one click")
+            for _ in range(90):                                                    # the check of the latent scale again, before the next steps
+                if js_state(ch, "const a = m.P.check.ans; return !!(a && a.modes && a.modes.every((x) => x.choice.scale === 'latent'));"):
+                    break
+                time.sleep(1.0)
             chosen = js_state(ch, "const f = m.P.check.ans.modes.find((x) => x.name === 'fluorescence').choice; return [f.kernel, f.lengths, f.truncation.n];")
             check(seg(ch, '[data-mblfplus-lengths="fluorescence"]', "Given"), "the length-scales given")
             time.sleep(0.4)
@@ -674,7 +689,7 @@ def main() -> int:
             href = (ch.eval("window.__hashes") or [""])[0]
             note = ch.eval("document.body.innerText")
             check("named in the link" not in note, "the clustering page knows the class scores")
-            check(href.startswith("#/cluster") and "mblfplus_c1" in href, f"the scores go to the clustering page ({href[:120]})")
+            check(href.startswith("#/cluster") and "mblfplus_logc1" in href, f"the log-scores go to the clustering page ({href[:120]})")
             shot(ch, "09d-cluster")
             ch.goto(url)
             ch.wait("document.querySelector('[data-mblfplus-page]') && document.querySelector('[data-mblfplus-use-settings]')", 60, "back to the page")

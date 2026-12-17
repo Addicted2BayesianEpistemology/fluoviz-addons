@@ -10,7 +10,8 @@ to the EEMs of the included samples, on their raw, non-negative scale:
 * **BFP** (Bayesian PARAFAC): every class is an emission spectrum times an excitation spectrum; with the absorbance, the excitation spectrum is linked to the
   class's absorbance (Kasha's rule, `link: "kasha"`; then the class has an apparent quantum yield), or left free; optional **dark classes** (absorbance
   without fluorescence), a **slack** (a smooth departure from a product of spectra, scale sigma_r per class) and, with the Kasha link, a **deviation h** from
-  Kasha's rule (`deviation: true`): the absorbance of class k is its excitation spectrum times exp(h_k), h_k = sigma_h Phi_h z_h_k a smooth curve over the
+  Kasha's rule (`deviation: true`): the absorbance of class k is its excitation spectrum times exp(-h_k) over its yield (`eps_k = v_k e^{-h_k} / phi_k`, as
+  bfp.stan; h > 0 = less absorbance than the excitation spectrum says), h_k = sigma_h Phi_h z_h_k a smooth curve over the
   absorbance wavelengths, one per class (not per sample), sigma_h one scale for all classes.
 
 The measurement error is the **smooth maximum** of a floor and a proportional part, sd(mu) = (sigma0^k + (c |mu|)^k)^(1/k), with its three parameters per
@@ -115,6 +116,41 @@ The numerics are the packages `mblfplus` and `bfp` (the simplified implementatio
     marginal likelihood) and the tab Basis of step 8.
   When the cap binds, the check reports how many functions would be `needed` and `/check` returns a `suggest` entry (`{key: max_basis | max_basis_abs,
   value, text}`); the page offers a one-click raise (never automatic; at most 120).
+* **The basis chosen on the scale the model uses** (1.4.0; `core/latent.py`, `gpchoice._choose_latent`, `basis.scale` = `latent`, the default). The model never
+  draws a class from the process on the data scale: `f_dk = kappa exp(Bl a) / int exp(Bl a)` with `Bl = latent_basis(B)` (centred with the weights, unit prior
+  variance) and `amp` (prior median `amp_median` = 2, log-SD 0.5) on the log scale; a sample is `sum_k eta_ik P f_dk`, observed as `B theta`. Up to 1.3.0 the
+  choice treated the raw samples as `y_i ~ N(0, a K + s2 I)`: kernel, length-scales, `a`, the views and the truncation check were on the wrong scale. Now:
+  * **Estimator** (log-Gaussian / logistic Gaussian process view of a density, Leonard 1978, Lenk 1991): `z_i = log y_i` where `y_i >= MIN_SNR` (3) times its
+    measurement error, with the delta-method variance `v = sd^2 / y^2` (`sd` = `mblfplus.noise.noise_sd` at the medians of the noise priors: floor, cv,
+    sharpness; the EEM floor is the share of the median |value| of the model's points, as the package sets it). `z_i ~ N(c_i 1, A Kt + s2 I + diag(v_i))`,
+    `Kt` the kernel centred with the weights (the latent basis is centred: a constant is the size of a class, not its shape) divided by `nu = 1 - w'Kw`,
+    so that `A` is the amplitude of `Bl a` in the units of `amp^2`. Each `c_i` (the size of the sample) is integrated out under a flat prior (REML, Patterson
+    and Thompson 1971). Missing points get variance 1e8, so one batched Cholesky serves every sample. Nelder-Mead on the log lengths, `log A`, `log s2`
+    (at most 240 evaluations per kernel), from the variogram estimate of `[Z; -Z]` after centring each sample; a coarse copy of at most 150 points, at most
+    40 samples spread by size. The kernel with the highest REML log-likelihood is kept. `latent_amp = sqrt(A)` is shown next to the prior's median; not
+    passed to the model.
+  * **Assumption, said in the help**: a sample is a mixture, and `log sum_k` is a smooth maximum of the class log-shapes: where one class dominates the
+    sample's log is that log-shape plus a constant, where they overlap it is a little broader. The length-scales are at worst slightly long. Tests:
+    `test_latent_recovers_lengths` simulates log-shapes `amp Bl z` from the prior (se, Matern 5/2, Matern 3/2, a 2-D se), with sizes and the model's noise,
+    and recovers the kernel and the length-scales within 15 %.
+  * **The number of functions, two roles of one basis.** The latent role: theorem D.1 on the log-shapes, the fewest functions that leave out at most
+    `delta` of the eigenvalue sum (unchanged). The observation role, `y ~ B theta`, is linear, so it stays on the data scale: `gpchoice.resolve_count` finds
+    the fewest functions with which the least-squares residual of every sample (nested QR, at most 10 patterns of observed points) is within the test of
+    `mblfplus.basis_adequacy` (RMS residual over the noise SD the priors give at the fitted values, at most `1.5 sqrt(1 - n / M)`, here times `MARGIN`
+    = 0.97 because the check after the domain sees more samples). `n = max(rule, resolve)`, capped by `max_basis` (`source` `samples` or `cap`, with
+    `needed`; `truncation.resolve` keeps the curve). A given number of functions is used as given. Why not a check on prior shapes: a simulation of class
+    shapes from the prior (amp 2) needed more than 180 functions for the EEM, because the prior lets a class be much sharper than any sample of the test
+    data (fitted latent amplitude 1.5 for the EEM, 0.7 for the absorbance); the real samples are what the observation basis must resolve.
+  * **The truncation against the noise** (latent): the delta method, `delta f = f delta g`: `amp_median^2 left mean(y^2)` per point against the mean
+    measurement-error variance at the same values; `delta_noise = noise^2 / (amp^2 mean(y^2))`, rounded down, in [1e-5, 0.1]. Advisory as before.
+  * **Views** on the same scale: the semivariogram of `log y` (a sample's size drops out of the differences) with `s2 + mean v + (A / nu)(1 - k)`; the draws
+    are prior class shapes `exp(amp Bl z) / sum w exp(amp Bl z)` with `amp` from its prior (`gpchoice.shape_draws`, non-negative, unit weighted sum),
+    next to samples divided by their weighted sum; the residuals stay on the data scale (linear) over the noise the priors give at the fitted values.
+  * **Legacy**: a basis group that names any setting but not `scale` (every request and saved model before 1.4.0) reads as `scale: data` and gives the
+    1.3.0 basis exactly (the page says so, with a button to choose on the log-shapes). `input_key` includes `amp_median` only for the latent scale.
+  * **On the test data** (24 samples; 1.3.0 -> 1.4.0, coarse points): EEM se 47.0 x 37.7 nm, 31 functions -> Matern 5/2 153 x 114 nm, rule 14, 60
+    functions to resolve the samples (the cap; `/check` offers 65), adequacy 1.38 -> 1.31; absorbance se 45.7 nm, 5 functions -> se 62.4 nm, rule 4, 7
+    functions, adequacy 1.86 (too smooth) -> 0.91. `/check` takes about 2 s instead of about 11 s.
 * **The basis of the EEM** (`input.eem_basis`, 1.1.0, review item 25; `core/data.TensorBasis`):
   * `gp` (default): the eigenfunctions above, from the eigendecomposition of an M x M matrix on the points of the grid (hence the 2500-point limit);
   * `tensor`: products of one-dimensional eigenfunctions of the same squared-exponential kernel along the emission and along the excitation (trapezoid weights,
@@ -172,8 +208,8 @@ max_treedepth, keep}, "input": {absorbance, partial, covariates, categories, eem
 Presets: quick (2 chains, 300 + 300), standard (4, 1000 + 1000), thorough (4, 2000 + 2000). Default b_tau = 0.02 (see the package: on the raw scale a
 looser prior lets each sample's own deviation absorb a whole class).
 
-* `priors`: a_tau, b_tau, sigma_beta, amp_median and (1.1.0) lkj_eta (LKJ shape of the correlation of the log-scores, 2), b_size (scale of the half-normal
-  prior of the class sizes, 1), nu (degrees of freedom of the scores, 3). Older requests without them read with the package defaults.
+* `priors`: a_tau, b_tau, sigma_beta, amp_median and (1.1.0) lkj_eta (LKJ shape of the correlation of the log-scores, 2), b_size (scale of the half-t
+  prior, nu degrees of freedom, of the class sizes under the multiplicative gamma process, 1), nu (degrees of freedom of the scores, 3). Older requests without them read with the package defaults.
 * `noise_priors`: `{fluorescence: {floor_rel, floor_sd, cv, cv_sd, sharp, sharp_sd}, absorbance: {floor_raw, floor_sd, cv, cv_sd, sharp, sharp_sd}}`, each
   within a range; ignored for the constant noise. Part of the cache key of the prepared data (the basis check uses them).
 * `bfp`: slack_scale (0.25), slack_n_basis (5), h_scale (0.25), h_n_basis (8), emission_lengthscale and excitation_lengthscale (null = the package's
@@ -195,12 +231,15 @@ smooth maximum, the absorbance on, no covariates, the quick preset) that the pag
   fluorescent classes". `mean_score` carries its `units`.
 * Correlation (1.1.0): `correlation` = `{names, mean, q05, q95, prob_positive}`, K x K over all classes, from the draws of `Corr`.
 * Slack (BFP, 1.1.0): per class `sigma_r` (with `prior_scale`) and `slack_verdict` = `{level: one | group | undecided, text}`: "one" when the 95 %
-  quantile of the slack share is below 5 % and the median of sigma_r below half its prior scale; "group" when the 5 % quantile of the share is above 5 % or
-  the 5 % quantile of sigma_r above a quarter of its prior scale (the page then offers to fit MvtBLF+ with the same settings); "undecided" otherwise.
+  quantile of the slack share is below 5 % and the median of sigma_r below half its prior scale; "group" when the median of the share is at least 5 % and
+  the 5 % quantile of sigma_r at least a quarter of its prior scale (the code's rule, `summaries.slack_verdict`; the help says the same since 1.4.0). The slack
+  multiplies the product, `S = u v e^r / Z`. Since 1.4.0 the share is the share of the class's light the slack moves (`summaries.slack_light_share`, half the
+  weighted L1 distance between `S` and `u v / Z'`, audit item 7), with the package's share of the log-variance kept as `slack_logvar_share` (the page then offers to fit MvtBLF+ with the same settings); "undecided" otherwise.
 * Deviation h (BFP, 1.1.0): per class `deviation` = `{x, q05, median, q95, rms}` (h on the absorbance wavelengths, its root mean square), and
   `deviation` = `{sigma_h, scale, x, classes}` for the whole model.
 * Scores of the samples (median, 90 % interval, mean, SD), published as variables `mblfplus_c<k>`, `mblfplus_c<k>_sd`, `mblfplus_d<k>` (dark classes) and
-  `mblfplus_misfit` (relative residual of the EEM), each with its caveats.
+  `mblfplus_misfit` (relative residual of the EEM), each with its caveats; since 1.4.0 also the log-scores `mblfplus_logc<k>` / `mblfplus_logd<k>` with `_sd` (the
+  posterior mean and SD of log eta), which the Cluster button of step 9 sends (section 9, item 5).
 * Per covariate: the ratio of every class's score between the 10th and the 90th percentile of the covariate, with its interval, the probability that it is
   above one, and the **feasible range** of that ratio (the range of the solutions the data cannot tell apart: `feasible_set`); the relative change per unit.
   Since 1.1.0 the bounds are computed per draw: `feasible_low_band` and `feasible_high_band` (q05, median, q95; `feasible_low` / `feasible_high` stay the
@@ -391,7 +430,7 @@ basis section and `docs/api.md`).
   message), cleans its absorbance like the training spectra, and integrates its scores over the frozen draws (the package's `score_posterior`, done per sample
   with the same random numbers). Covariates come from the metadata when the sample has them; otherwise the scores come from the measurements alone with the
   covariates averaged over the training samples (wider intervals; said in the reasons). A category is coded like the training samples; a level the model
-  was not fitted with makes the covariates of that sample unknown, and the reason names the level and the levels the model knows. Outputs: `mblfplus_c<k>` / `mblfplus_d<k>` with `_sd`, `_lo`, `_hi`;
+  was not fitted with makes the covariates of that sample unknown, and the reason names the level and the levels the model knows. Outputs: `mblfplus_c<k>` / `mblfplus_d<k>` with `_sd`, `_lo`, `_hi`, and (1.4.0) `mblfplus_logc<k>` / `mblfplus_logd<k>` with `_sd`;
   `mblfplus_misfit`, `mblfplus_misfit_abs`, `mblfplus_abs_surprise`, `mblfplus_loo` (log density per measured value: a new sample is held out by nature),
   `mblfplus_typical`, `mblfplus_measured`, `flag`, `status`. How typical: `inside` at or above the 5 % point of the training samples with the same measurements,
   `unusual` between the 1 % and 5 % points, `outside` below the 1 % point; the leave-one-out values are the reference when the fit has them (else in-sample,
@@ -407,6 +446,46 @@ basis section and `docs/api.md`).
   `mblfplus_abs_surprise` for every sample (in-sample; caveats in its `var_info`).
 * **Samples without the absorbance** (`input.partial`): kept in the fit with their absorbance missing (the package's Stan data take a missing mode); their
   scores come from the EEM; `/check` lists them in `lacking`; their `mblfplus_misfit_abs` and `mblfplus_abs_surprise` are empty.
+
+## 9. The theory audit (1.4.0)
+
+An independent audit looked for theory carried over from the linear add-ons (NMF, PARAFAC, PCA) that does not hold for this model
+(log eta = gamma + beta'x + zeta; f = kappa exp(Bl a) / int exp(Bl a); y ~ N(B theta, sd(mu)^2), sd the smooth maximum). Every finding was checked and fixed;
+nothing was removed. Tests: `tests/test_audit.py` (one per item, with the audit's toy cases of items 1, 4 and 6).
+
+1. **The feasible set within the noise** (`core/feasible.py`). The vendored `feasible_set` takes NMF's exact non-negativity, `a <= min_t S_k / S_l`; every shape
+   here is exp of a GP sum, strictly positive, so the minimum sits in the far tails below the noise (toy: 0.018, while shears up to 0.05 move no point by
+   0.05 noise SD). Now a shear may make the class negative by up to C = 2 SDs of the model's noise (drawn floor, cv, sharpness, at the mean signal) for the
+   90 % quantile score of the class; a score may go negative by C over the signal-to-noise norm of the shape in that sample. The strict bounds are kept
+   (`strict_*`, the exports' strict columns, `feasible.strict_median` of the scan). Used by `choice.feasible_width` (text: the shear range, both directions)
+   and `summaries.ratio_rows` (what sets the interval). The vendored package is unchanged (VENDORED.md).
+2. **The BFP yield in the units of the data** (`summaries.raw_yields`): phi' s1 / s2, with its units (fluorescence units per absorbance unit, unit-volume
+   spectra); in the page, the spectra export (the unit in the quantity) and the summaries. Saved models carry no yield (nothing to convert there).
+3. **BFP texts**: exp(-h) (eps = v e^{-h} / phi), the slack multiplies (S = u v e^r / Z), the slack rule of the code (median share >= 5 % and q05 sigma_r >= a
+   quarter of its scale) in the help, the size prior a half-t (nu = 3) under the multiplicative gamma process, the feasible width as a range in both directions.
+4. **The comparison** (`core/compare.py`, `server/comparison.py`, `server/exports.openfluor`): Tucker congruence with quadrature weights (trapezoid per axis
+   for the spectra, the model's weights for the surfaces; toy: 0.996 unweighted on points crowded at the peak, 0.957 weighted, 0.954 on the 1 nm grid); BFP's
+   excitation compared and exported on the excitation wavelengths of the EEM only (`eem_excitation`: the indices `ex_idx` of the fit), not on the absorbance-only
+   wavelengths of its axis `mu`.
+5. **Log-scores**: published as variables (`payload.log_tag`), in the saved-model outputs (`frozen.scores` returns `log_mean`, `log_sd`), and sent by the
+   Cluster button. `component_images` stays on eta: an EEM picture of a direction is linear in eta (the contract `X ~ sum score_k image_k`), not in log eta, so
+   the clustering page shows no EEM of a direction of the log-scores.
+6. **Point placement with the smooth maximum** (`points.noise_var` with the sharpness; `spec.point_noise` returns it, None for a request of an earlier version,
+   which keeps the k = 2 placement it was made with). Toy: at the knee the model's SD is 2.1 times the k = 2 form.
+7. **The slack share of the light** (`summaries.slack_light_share`): the total-variation distance between the class and the product of its spectra, both
+   with unit volume; the threshold stays 5 %, now of the light moved (about a 13 % light-weighted departure on the log scale). Toy: a slack of RMS 0.3 gave
+   0.019 of the log-variance, and is above 5 % of the light. The package's share is kept as `slack_logvar_share` (export).
+8. **The leave-one-out** (`engine_job.adaptive_log_likelihood`): the importance draws of a held-out sample are doubled (from 32, up to 512) until the median
+   effective size over the posterior draws reaches 10; `loo` carries `is_ess_median`, `is_ess_min`, `importance_used`, and `loo_summary` says how many samples
+   were raised and warns when one stays below 10 (its held-out density biased low, more so with more classes).
+9. **The time of a fit** (`server/cost.py`): `rate * N * sum_d M_d (p_d + K) * iterations`; `REF_RATE` 4.3e-6 carried from the 1.3.0 reference
+   (6.6e-5 x 666 / 10183; not re-measured); before the basis is chosen (the Domain step) the largest number of functions is assumed and the page says so;
+   `cost.modes` = `[{name, points, basis}]`, which the page recomputes with.
+10. **The two roles of the basis** (with section 2, "The basis chosen on the scale the model uses"): the observation checks (`basis_adequacy`, `residuals`,
+    `views().rms` / `expected`, the adequacy warning) stay on the data scale, now with the smooth-max noise at the fitted values; the latent role (kernel,
+    length-scales, truncation, draws) is on the log scale; the router's `energy` offer on the latent scale says it carries the log-shape error through the
+    exponential. The texts of step 3, the help pages and the methods paragraph name both roles. For a request of an earlier version (scale `data`), the
+    data-scale `noise_check` with its single fitted `s2` is kept as it was, so that the old basis and its advice are reproduced.
 
 ## 7. Not in this version
 

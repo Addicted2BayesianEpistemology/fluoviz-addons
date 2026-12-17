@@ -273,3 +273,16 @@ def test_the_views_follow_every_override(env):
     ck = decode(c.post(f"{BASE}/check", json=given).json())
     ab = next(m for m in ck["modes"] if m["name"] == "absorbance")["choice"]
     assert ab["kernel_source"] == "given" and ab["lengths_source"] == "given" and len(ab["candidates"]) == 1 and ab["amplitude"] > 0
+
+
+def test_the_choice_runs_on_few_blas_threads():
+    """1.4.0: the choice factorises hundreds of small matrices; on every core of a busy computer that took 80 s instead of 2 (the browser flow timed out)."""
+    from threadpoolctl import threadpool_info
+    seen = []
+
+    @G.few_threads
+    def probe():
+        seen.extend(p["num_threads"] for p in threadpool_info() if p.get("user_api") == "blas")
+    probe()
+    assert seen and max(seen) <= G.BLAS_THREADS
+    assert getattr(G.choose, "__wrapped__", None) and getattr(G.resolve_count, "__wrapped__", None) and getattr(G.views, "__wrapped__", None)

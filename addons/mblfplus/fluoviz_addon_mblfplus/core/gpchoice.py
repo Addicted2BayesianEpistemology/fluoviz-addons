@@ -44,6 +44,9 @@ with the rule and the noise threshold, and the residual of every sample in the b
 """
 from __future__ import annotations
 
+import functools
+import os
+from contextlib import nullcontext
 from dataclasses import replace
 
 import numpy as np
@@ -54,6 +57,23 @@ from fluoviz.analysis.fpca.domain import Domain
 from fluoviz.analysis.fpca.gp import axis_kl, kl_eigen
 from fluoviz.analysis.fpca.hyper import empirical_variogram, variogram_estimate
 from fluoviz.analysis.fpca.kernels import KERNELS, corr, kernel_points
+
+BLAS_THREADS = 4                 # the BLAS threads of the choice (1.4.0): its matrices are small (a few hundred points) and it factorises them hundreds of times; with every
+                                 # core on each, on a busy computer the threads mostly wait for one another (test data, load 30 on 24 cores: 80 s against 2 s with 4)
+
+
+def few_threads(fn):
+    """Run ``fn`` with at most ``BLAS_THREADS`` BLAS / OpenMP threads (threadpoolctl, which FluoViz has with scikit-learn; without it, as it is)."""
+    @functools.wraps(fn)
+    def run(*args, **kwargs):
+        try:
+            from threadpoolctl import threadpool_limits
+            ctx = threadpool_limits(limits=max(1, min(BLAS_THREADS, os.cpu_count() or 1)))
+        except Exception:                                                          # noqa: BLE001 - only a speed-up
+            ctx = nullcontext()
+        with ctx:
+            return fn(*args, **kwargs)
+    return run
 
 CANDIDATES = tuple(KERNELS)          # se, matern52, matern32, exp (FluoViz's names)
 KERNEL_WORDS = dict(KERNELS)
@@ -168,6 +188,7 @@ def fit_lengths(lik: GapLikelihood, kind: str, dom: Domain, start) -> dict:
             "at_edge": at_edge}
 
 
+@few_threads
 def choose(Y: np.ndarray, axes: list, index: np.ndarray, *, kernel: str = "auto", lengths=None, default_lengths, default_kernel: str = LEGACY_KERNEL,
            centre: bool = CENTRE, scale: str = "data", noise: tuple | None = None) -> dict:
     """The kernel and its length-scales for the data ``Y`` ``(N, M)`` (NaN = not measured) of a mode with points ``index`` on ``axes``.
@@ -336,6 +357,7 @@ def check_counts(r: int, start: int = 1, top: int | None = None) -> np.ndarray:
     return c[(c >= start) & (c <= top)]
 
 
+@few_threads
 def resolve_count(Y: np.ndarray, R: np.ndarray, noise: tuple, start: int, top: int) -> dict:
     """The smallest number of functions ``n`` (``start`` to ``top``) whose first ``n`` columns of the reference basis ``R`` ``(M, r)`` resolve the samples ``Y`` ``(N, M)``
     (NaN = not measured) down to the measurement error: the test of ``mblfplus.basis_adequacy`` (the RMS least-squares residual over the noise SD the priors give at the
@@ -537,6 +559,7 @@ def shape_draws(B: np.ndarray, weights: np.ndarray, amp: float, n: int, seed: in
     return (e / (w @ e)[None, :]).T
 
 
+@few_threads
 def views(Y: np.ndarray, B: np.ndarray, axes: list, index: np.ndarray, ch: dict, spectrum, ids: list, seed: int = 0, vg_data: tuple | None = None,
           weights: np.ndarray | None = None) -> dict:
     """What the page draws for one measurement: the samples ``Y`` ``(N, M)`` in their units, the basis ``B`` ``(M, n)`` of the unit kernel, the choice ``ch`` (with its

@@ -27,7 +27,8 @@ ABS_SURPRISE = ("The prediction of the absorbance from the EEM uses the classes 
 
 def infos_from(payload: dict) -> list[ModeInfo]:
     return [ModeInfo(g["name"], [np.asarray(a, float) for a in g["axes"]], np.asarray(g["index"], int), g["units"], g["lengthscales"], int(g["n_basis"]), float(g["captured"]),
-                     bool(g["at_cap"]), int(g.get("needed") or g["n_basis"]), str(g.get("basis") or "gp"), dict(g.get("choice") or {})) for g in payload["grid"]]
+                     bool(g["at_cap"]), int(g.get("needed") or g["n_basis"]), str(g.get("basis") or "gp"), dict(g.get("choice") or {}),
+                     None, dict(g.get("points") or {})) for g in payload["grid"]]
 
 
 def _browser(a: np.ndarray, two_d: bool) -> np.ndarray:

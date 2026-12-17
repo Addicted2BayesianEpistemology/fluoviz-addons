@@ -60,7 +60,9 @@ def build(p, cfg: Config, progress=None) -> D.Prepared:
     dom = fv.domain
     Y = fv.Y[[pos[s] for s in ids]]
     say(0.2, "Basis of the EEM")
-    m1, i1, has1 = D.eem_mode(Y, dom.axes[0], dom.axes[1], dom.grid_index(), str(fv.units or ""), cfg.grid, cfg.basis, cfg.eem_basis, cfg.em_range, cfg.ex_range)
+    noise = cfg.point_noise()
+    m1, i1, has1 = D.eem_mode(Y, dom.axes[0], dom.axes[1], dom.grid_index(), str(fv.units or ""), cfg.grid, cfg.basis, cfg.eem_basis, cfg.em_range, cfg.ex_range,
+                              cfg.points, noise["eem"])
     modes, infos, keep = [m1], [i1], has1.copy()
     dropped += [(s, "less than 20 % of the EEM points measured") for s, h in zip(ids, has1) if not h]
     if cfg.absorbance:
@@ -74,7 +76,7 @@ def build(p, cfg: Config, progress=None) -> D.Prepared:
                 A[k, gi] = av.Y[apos[s]]
         rng = cfg.abs_range or [float(np.min(i1.axes[1])), float(np.max(i1.axes[1]))]
         say(0.6, "Basis of the absorbance")
-        m2, i2, has2 = D.abs_mode(A, wl, cfg.grid, cfg.basis, rng)
+        m2, i2, has2 = D.abs_mode(A, wl, cfg.grid, cfg.basis, rng, cfg.points, noise["abs"])
         modes.append(m2)
         infos.append(i2)
         if cfg.partial:                                           # (review item 17) a sample without a spectrum stays, with its absorbance missing: scored from its EEM alone
@@ -119,11 +121,13 @@ def _img(a: np.ndarray) -> np.ndarray:
 
 
 def domain_view(p, cfg: Config) -> dict:
-    """What the model would see of the EEMs and the absorbance spectra with the domain settings of ``cfg`` (the minimum coverage, the ranges, the grid spacings, the basis
-    of the EEM), without building a basis: the mean EEM of the included samples, every pixel of the instrument's grid marked 0 = not in the domain (not measured in enough
-    samples: scatter bands, cut-out regions), 1 = in the domain but not taken (outside the ranges or between the grid points), 2 = a point of the model; the number of points
-    against the limit of the basis; the absorbance wavelengths taken."""
+    """What the model would see of the EEMs and the absorbance spectra with the domain settings of ``cfg`` (the minimum coverage, the ranges, how the points are taken, the
+    basis of the EEM), without building a basis: the mean EEM of the included samples, every pixel of the instrument's grid marked 0 = not in the domain (not measured in
+    enough samples: scatter bands, cut-out regions), 1 = in the domain but not taken (outside the ranges, or not kept), 2 = a point of the model; how the points were
+    taken (``points``: the method asked and used, the share, the mean spacing, and for the adaptive placement the bend and the density along every axis); the number of
+    points against the limit of the basis; the absorbance wavelengths taken; the cost of a fit (``cost``)."""
     from ..core.spec import MAX_PIXELS, MAX_PIXELS_TENSOR
+    from . import cost as CO
     inp = {"variables": ["fluorescence"], "fluorescence": {"transform": "none", "min_coverage": float(cfg.min_coverage)}}
     fv = C.make_variables(p, inp)[0]
     included = set(p.included_ids())
@@ -132,43 +136,60 @@ def domain_view(p, cfg: Config) -> dict:
     em, ex = (np.asarray(a, float) for a in dom.axes)
     obs = np.asarray(dom.obs, bool)
     gi = dom.grid_index()
+    Y = np.asarray(fv.Y, float)[rows] if rows else np.zeros((0, dom.m))
     with np.errstate(all="ignore"):
-        mean = dom.embed(np.nanmean(fv.Y[rows], axis=0) if rows else np.full(dom.m, np.nan))
+        mean = dom.embed(np.nanmean(Y, axis=0) if rows else np.full(dom.m, np.nan))
     state = np.where(obs, 1, 0).astype(float)
-    problem = ""
+    problem, how, pick = "", {}, None
+    noise = cfg.point_noise()
     try:
-        ke, kx = D.kept_axes(em, ex, cfg.grid, cfg.em_range, cfg.ex_range)
+        sel = D.eem_selection(Y, em, ex, gi, cfg.grid, cfg.em_range, cfg.ex_range, cfg.points, noise["eem"])
+        ke, kx, how, pick, ie, ix = sel["ke"], sel["kx"], sel["how"], sel["pick"], sel["ie"], sel["ix"]
     except SpecError as exc:
-        ke, kx, problem = np.zeros(0, int), np.zeros(0, int), str(exc)
+        ke, kx, ie, ix, problem = np.zeros(0, int), np.zeros(0, int), np.zeros(0, int), np.zeros(0, int), str(exc)
     used = np.isin(gi[0], ke) & np.isin(gi[1], kx)
     state[gi[0][used], gi[1][used]] = 2
     n_points = int(used.sum())
     limit = MAX_PIXELS_TENSOR if cfg.eem_basis == "tensor" else MAX_PIXELS
     if not problem and n_points > limit:
-        more = (f" or choose the tensor-product basis in step 3, which takes up to {MAX_PIXELS_TENSOR} points" if cfg.eem_basis == "gp" and n_points <= MAX_PIXELS_TENSOR else "")
-        problem = (f"With these spacings and ranges the EEM has {n_points} points; the model takes at most {limit} with this basis. Increase the spacing along the emission "
-                   f"or the excitation, or narrow the ranges{more}.")
+        problem = D._too_many(n_points, limit, cfg.eem_basis, "steps" if cfg.legacy_points() else "points")
     elif not problem and n_points < 20:
-        problem = f"With these spacings and ranges the EEM has only {n_points} points: decrease the spacing or widen the ranges."
+        problem = (f"With {'these spacings' if cfg.legacy_points() else 'these settings'} and ranges the EEM has only {n_points} points: "
+                   f"{'decrease the spacing' if cfg.legacy_points() else 'keep a larger share of the points'} or widen the ranges.")
     step = lambda a: float(np.median(np.diff(a))) if a.size > 1 else 0.0          # noqa: E731
+    curves = None
+    if pick and pick.get("bend") is not None:
+        curves = {"em": em[ie], "ex": ex[ix], "bend_em": pick["bend"]["em"], "bend_ex": pick["bend"]["ex"], "density_em": pick["density"]["em"], "density_ex": pick["density"]["ex"]}
     out = {"n_samples": len(rows), "units": str(fv.units or ""), "em": em, "ex": ex, "em_full": [float(em.min()), float(em.max())], "ex_full": [float(ex.min()), float(ex.max())],
            "em_step": step(em), "ex_step": step(ex), "mean": _img(mean), "state": _img(state), "n_pixels_grid": int(em.size * ex.size), "n_domain": int(dom.m),
            "n_em": int(ke.size), "n_ex": int(kx.size), "em_kept": em[ke], "ex_kept": ex[kx], "n_points": n_points, "limit": limit,
            "limits": {"gp": MAX_PIXELS, "tensor": MAX_PIXELS_TENSOR}, "eem_basis": cfg.eem_basis, "min_coverage": float(cfg.min_coverage), "notes": list(fv.notes),
-           "problem": problem, "absorbance": None}
+           "problem": problem, "points": how, "curves": curves, "absorbance": None}
+    n_abs_points = 0
     if p.abs is not None:
         wl, A, ids = C.abs_matrix(p, True)
         wl = np.asarray(wl, float)
         n_abs = len(set(ids) & included)
         kx_axis = ex[kx] if kx.size else ex
         rng = cfg.abs_range or [float(np.min(kx_axis)), float(np.max(kx_axis))]
-        k = D.axis_within(wl, rng, cfg.grid["abs_step"])
+        pos = [i for i, s in enumerate(ids) if s in included]
+        A = np.asarray(A, float)[pos] if pos else np.zeros((0, wl.size))
         with np.errstate(all="ignore"):
-            pos = [i for i, s in enumerate(ids) if s in included]
-            amean = np.nanmean(np.asarray(A, float)[pos], axis=0) if pos else np.full(wl.size, np.nan)
+            amean = np.nanmean(A, axis=0) if pos else np.full(wl.size, np.nan)
+        a_problem, a_how, a_curves, k = "", {}, None, np.zeros(0, int)
+        try:
+            asel = D.abs_selection(A, wl, cfg.grid, rng, cfg.points, noise["abs"])
+            k, a_how = asel["k"], asel["how"]
+            if asel["pick"] and asel["pick"].get("bend") is not None:
+                a_curves = {"wl": wl[asel["inside"]], "bend": asel["pick"]["bend"], "density": asel["pick"]["density"]}
+        except SpecError as exc:
+            a_problem = str(exc)
         out["absorbance"] = {"available": n_abs > 0, "n": n_abs, "wl": wl, "mean": amean, "wl_full": [float(wl.min()), float(wl.max())], "wl_step": step(wl),
                              "range": [float(rng[0]), float(rng[1])], "from_excitation": cfg.abs_range is None, "n_kept": int(k.size), "kept": wl[k],
-                             "problem": "" if k.size >= 5 else f"The absorbance spectra have {k.size} wavelengths between {rng[0]:g} and {rng[1]:g} nm: widen the range of the absorbance."}
+                             "points": a_how, "curves": a_curves, "problem": a_problem}
+        if cfg.absorbance:
+            n_abs_points = int(k.size)
+    out["cost"] = CO.estimate(p, cfg, len(rows), n_points, n_abs_points)
     return out
 
 
@@ -196,7 +217,7 @@ def _views(m, info, ids: list, two: bool) -> dict:
     if not (info.choice or {}).get("kernel"):
         return {}
     Y = (np.asarray(m.data, float) * float(m.scale)).T                                    # the samples in their units (the model divides them by one number)
-    v = G.views(Y, np.asarray(m.basis, float), info.axes, info.index, info.choice, info.spectrum, list(ids))
+    v = G.views(Y, np.asarray(m.basis, float), info.axes, info.index, info.choice, info.spectrum, list(ids), vg_data=info.choice_data)
     shape = (lambda x: _img(info.embed(x))) if two else (lambda x: info.embed(x).astype(float))
     v["draws"] = [shape(x) for x in v["draws"]]
     v["samples"] = [shape(x) for x in v["samples"]]

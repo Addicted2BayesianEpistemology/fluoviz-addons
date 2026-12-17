@@ -22,6 +22,7 @@ import { PlusStat, PlusSection, nTxt, pct, num, plural, img, arr, listWords } fr
 import { PlusCategoryPicker } from './PlusCategories.js';
 import { PlusBasisChoice } from './PlusBasisChoice.js';
 import { PlusBasisSettings, PlusBasisChosen } from './PlusBasisKernel.js';
+import { PlusPointsControl, PlusPointsViews, timeWords } from './PlusPoints.js';
 
 const MODE_NICE = { fluorescence: 'Fluorescence (EEM)', absorbance: 'Absorbance' };
 const KERNEL_NICE = { se: 'Squared exponential', matern52: 'Matern 5/2', matern32: 'Matern 3/2', exp: 'Exponential' };
@@ -134,7 +135,7 @@ export const PlusStepWhat = {
 // ---------------------------------------------------------------- 2 · Domain
 export const PlusStepDomain = {
   name: 'PlusStepDomain',
-  components: { Icon, Field, NumField, Switch, Callout, FpcaFrame, FpcaExplain, PlusSection, PlusStat, EEMView, PlotlyChart, ChartCard },
+  components: { Icon, Field, NumField, Switch, Callout, FpcaFrame, FpcaExplain, PlusSection, PlusStat, EEMView, PlotlyChart, ChartCard, PlusPointsControl, PlusPointsViews },
   setup() {
     const s = computed(() => P.set);
     const d = computed(() => P.defaults);
@@ -182,17 +183,19 @@ export const PlusStepDomain = {
     const meanImg = computed(() => (dm.value ? img(dm.value.mean) : null));
     const over = computed(() => !!(dm.value && dm.value.n_points > dm.value.limit));
     const share = computed(() => (dm.value ? Math.min(1, dm.value.n_points / dm.value.limit) : 0));
-    const GRID_LABELS = { em_step: 'Spacing along the emission (nm)', ex_step: 'Spacing along the excitation (nm)', abs_step: 'Spacing of the absorbance (nm)' };
     const reset = () => {
       const g = (P.defaults && P.defaults.grid) || {};
       for (const [k, v] of Object.entries(g)) s.value.grid[k] = v.default;
+      Object.assign(s.value.points, (P.defaults && P.defaults.points && P.defaults.points.defaults) || { eem: 'auto', abs: 'auto', eem_share: 0.25, abs_share: 0.5 });
       Object.assign(s.value, { emRange: false, exRange: false, absRange: false, min_coverage: 0.5 });
-      toast('The domain is back to the defaults: the whole EEM, a point every 10 nm, a minimum coverage of 0.5.', 'info', '', 3500);
+      toast('The domain is back to the defaults: the whole EEM, the points taken automatically, a minimum coverage of 0.5.', 'info', '', 3500);
     };
+    // the time of a fit with these points and the classes and sampler of steps 4 (rough; POST /domain `cost`)
+    const time = computed(() => (dm.value ? timeWords(dm.value.cost, dm.value.n_samples, dm.value.n_points + (s.value.absorbance && ab.value ? ab.value.n_kept : 0)) : null));
     const problems = computed(() => stepProblems(2));
-    return { P, s, d, dm, ab, fresh, axes, pointsTraces, pointsLayout, pointsTable, absTraces, absLayout, meanImg, over, share, GRID_LABELS, reset, problems, go, nTxt, pct, num, plural,
-      DOES: 'Chooses the part of the EEM and of the absorbance spectra the model sees, and the points it takes. The pixels measured in too few samples (the scatter bands, the regions cut out on the Corrections page) are not data and stay out of the domain. Inside it, the points of the instrument’s grid about the chosen spacing apart are taken, never averaged: an average of several pixels has less noise than one pixel, and the measurement-error model is made for single pixels.',
-      CHECK: 'That the blue points cover the peaks you care about and that the grey area is what should be removed. The points are counted against the limit of the basis of step 3 (2500 with the Gaussian process on the grid, 8000 with the tensor product): a fit takes time in proportion to the points, so a coarser grid is quicker.' };
+    return { P, s, d, dm, ab, fresh, axes, pointsTraces, pointsLayout, pointsTable, absTraces, absLayout, meanImg, over, share, reset, problems, go, nTxt, pct, num, plural, time,
+      DOES: 'Chooses the part of the EEM and of the absorbance spectra the model sees, and the points it takes. The pixels measured in too few samples (the scatter bands, the regions cut out on the Corrections page) are not data and stay out of the domain. Inside it the model takes all the data, or a share of them that you choose: evenly spread, or closer where the samples bend, so that every sample could be redrawn from the kept points with the smallest error. Automatic takes all the data when they are not too many. The spacing follows from the share; points are taken, never averaged (an average of several pixels has less noise than one pixel, and the measurement-error model is made for single pixels).',
+      CHECK: 'That the points cover the peaks you care about and that the grey area is what should be removed, and how long a fit may take. A fit takes time in proportion to the values it sees (samples times points), so all the data can be slow: the page says how slow, from the earlier fits of the project when there are any. The points are also counted against the limit of the basis of step 3 (2500 with the Gaussian process on the grid, 8000 with the tensor product).' };
   },
   template: `
   <FpcaFrame :n="2">
@@ -208,8 +211,7 @@ export const PlusStepDomain = {
             <div class="pair" v-if="s.exRange"><Field label="From (nm)"><NumField v-model="s.ex_lo" small data-mblfplus-ex-lo/></Field><Field label="To (nm)"><NumField v-model="s.ex_hi" small data-mblfplus-ex-hi/></Field></div>
             <Field label="Minimum coverage of a pixel" help="The share of the samples in which a pixel must be observed for it to belong to the domain, as on the Functional PCA page. A pixel that fewer samples have is left out for every sample." hint="Between 0.05 and 1. Default 0.5.">
               <NumField v-model="s.min_coverage" :min="0.05" :max="1" :step="0.05" small data-mblfplus-coverage/></Field>
-            <div class="mblfplus-fields" v-if="d"><Field v-for="k in ['em_step', 'ex_step']" :key="k" :label="GRID_LABELS[k]" help="The points of the instrument’s grid kept are about this far apart (the first wavelength, then every wavelength at least this far from the last one kept). They are taken, never averaged.">
-              <NumField v-model="s.grid[k]" :min="d.grid[k].min" :max="d.grid[k].max" small :data-mblfplus-grid="k"/></Field></div>
+            <PlusPointsControl which="eem"/>
           </div>
         </div>
         <div class="card flat" v-if="s.absorbance">
@@ -218,7 +220,7 @@ export const PlusStepDomain = {
             <Switch v-model="s.absRange" label="Limit the range of the absorbance (otherwise the excitation range)" data-mblfplus-absrange/>
             <div class="pair" v-if="s.absRange"><Field label="From (nm)"><NumField v-model="s.abs_lo" small data-mblfplus-abs-lo/></Field><Field label="To (nm)"><NumField v-model="s.abs_hi" small data-mblfplus-abs-hi/></Field></div>
             <p class="fp-note" v-else>The absorbance is taken over the excitation range of the EEM, where BFP links the excitation spectra to it. The spectra are cleaned as on the Corrections page.</p>
-            <Field v-if="d" :label="GRID_LABELS.abs_step"><NumField v-model="s.grid.abs_step" :min="d.grid.abs_step.min" :max="d.grid.abs_step.max" small data-mblfplus-grid="abs_step"/></Field>
+            <PlusPointsControl which="abs"/>
           </div>
         </div>
         <div class="row wrap">
@@ -235,13 +237,16 @@ export const PlusStepDomain = {
             <PlusStat label="Wavelengths taken" :value="dm.n_em + ' × ' + dm.n_ex" sub="emission × excitation"/>
             <PlusStat label="Pixels in the domain" :value="nTxt(dm.n_domain)" :sub="'of ' + nTxt(dm.n_pixels_grid) + ' of the instrument’s grid'"/>
             <PlusStat v-if="ab && s.absorbance" label="Absorbance wavelengths" :value="nTxt(ab.n_kept)" :sub="num(ab.range[0], 4) + ' to ' + num(ab.range[1], 4) + ' nm'" :level="ab.problem ? 'critical' : ''" data-mblfplus-abs-points/>
+            <PlusStat v-if="time" label="A fit may take" :value="time.text.split(' (')[0]" :sub="nTxt(dm.cost.values) + ' values (samples × points), ' + (dm.cost.calibration.source === 'project' ? 'from this project' : 'rough')" :level="time.level" data-mblfplus-time/>
           </div>
+          <Callout :kind="time.level === 'critical' ? 'critical' : 'warning'" v-if="time && time.level" data-mblfplus-time-warning>A fit with these points may take {{ time.text }}{{ time.level === 'critical' ? ': longer than is reasonable on most computers' : '' }}. A share of the points (where the samples bend) keeps most of what matters at a fraction of the time; the quick preset of step 4 is quicker still. Nothing stops you from fitting all the data if you can wait.</Callout>
           <div class="mblfplus-meter" :class="{ over }" :title="nTxt(dm.n_points) + ' of at most ' + nTxt(dm.limit) + ' points'"><span :style="{ width: (100 * share).toFixed(1) + '%' }"></span></div>
           <p class="small muted">The EEMs of the project: emission {{ num(dm.em_full[0], 4) }} to {{ num(dm.em_full[1], 4) }} nm every {{ num(dm.em_step, 3) }} nm, excitation {{ num(dm.ex_full[0], 4) }} to {{ num(dm.ex_full[1], 4) }} nm every {{ num(dm.ex_step, 3) }} nm; {{ plural(dm.n_samples, 'included sample') }}.</p>
           <Callout kind="info" v-for="n in dm.notes" :key="n">{{ n }}</Callout>
           <ChartCard title="Points of the model" help="Dark blue: the points the model takes. Pale blue: pixels of the domain that are not taken (outside the ranges, or between the points of the grid). Grey: pixels that are not in the domain (scatter bands, cut-out regions, too few samples)." :table="pointsTable" filename="mblfplus-domain" flat>
             <PlotlyChart :data="pointsTraces" :layout="pointsLayout" :height="360" data-mblfplus-domain-map/>
           </ChartCard>
+          <PlusPointsViews/>
           <div class="card flat"><div class="card-head"><h3>Mean EEM of the included samples</h3></div><div class="card-body">
             <EEMView :ex="axes.ex" :em="axes.em" :z="meanImg" :height="340" marginals="none" :units="dm.units" export-name="mblfplus-mean-eem" data-mblfplus-domain-eem/></div></div>
           <ChartCard v-if="ab && s.absorbance" title="Absorbance: the wavelengths taken" help="The mean absorbance spectrum of the included samples (cleaned as on the Corrections page); the dots are the wavelengths the model takes, the shaded band the range." :data="absTraces" filename="mblfplus-domain-absorbance" flat>

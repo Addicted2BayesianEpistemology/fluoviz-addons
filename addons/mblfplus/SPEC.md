@@ -25,11 +25,36 @@ The numerics are the packages `mblfplus` and `bfp` (the simplified implementatio
 * The EEMs as the Functional PCA reads them (scatter removed as in the project, no pre-treatment), the pixels observed in at least `min_coverage` of the
   samples (default 0.5, from 0.05 to 1; 1.1.0: a field of the request, set in step 2 of the page). With `em_range` / `ex_range` (1.1.0) only the
   wavelengths inside those ranges are kept before the grid is picked (`core/data.kept_axes`); fewer than 2 wavelengths along an axis is refused in words.
-* **The grid**: the points of the instrument's grid about `em_step` x `ex_step` nm apart (default 10 x 10) are **taken, never averaged** (an average has a
-  smaller noise variance and the noise model, made for single pixels, would not hold). At most 2500 points with the GP basis, 8000 with the tensor-product
-  basis (below); a grid over the limit is refused with a sentence that names the spacing and, for the GP basis, the tensor-product basis when it would fit.
-* The absorbance (optional) cleaned like the Corrections page, every `abs_step` nm in its range (default: the excitation range). A sample without a
-  spectrum is left out when the absorbance is used.
+* **The points** (1.3.0, `core/points.py`; `input.points` `{eem, abs, eem_share, abs_share}`): per measurement, `all` (every point of the domain in the
+  ranges), `even` (a share, at wavelengths evenly spread along every axis), `adaptive` (the same share, closer where the samples bend), or `auto` (the
+  default: all the data up to `AUTO_POINTS` = 500 EEM points / 250 absorbance wavelengths, else `adaptive` with that many). The user gives the share; the
+  code works out the counts per axis and the mean spacing in nm and returns them (`points` `{method, asked, n_points, n_total, share, spacing, counts}`,
+  also saved in `grid[].points`). The points stay a **product grid** at the domain's pixels (a set of emission x a set of excitation wavelengths) so the
+  result images, the tensor basis, saved models and the PARAFAC comparison hold; they are **taken, never averaged** (an average has a smaller noise
+  variance and the noise model, made for single pixels, would not hold).
+  * `adaptive` is de Boor's equidistribution (de Boor 1974; Carey and Dinh 1985 for the bilinear case): the error of linear interpolation over an
+    interval of width h is about h^5 f''^2 / 120, so for a given number of points the total error is smallest with the density rho proportional to
+    a^(1/5), a = the mean over the samples (and over the other axis) of f''^2 / sigma^2, sigma^2 = floor^2 + (cv y)^2 the expected measurement error
+    (the medians of the noise priors: EEM floor = floor_rel x the median positive signal, cv 0.03; absorbance floor 2.9e-4, cv 0.0035). f'' is a
+    second difference over the stride the share would give evenly, minus what the noise alone gives, clipped at 0. A quarter of the density is spread
+    evenly (`EVEN_SHARE`), the first and last wavelengths are kept, the wavelengths are the quantiles of the cumulative density. On the EEM the points
+    are split between the axes where the error is smallest, n_em / n_ex = (A_em / A_ex)^(1/4), A = (integral of a^(1/5))^5, then the counts are
+    scanned to match the share of the domain's points. `/domain` returns the bend and density along every axis (`curves`).
+  * **Too many points is shown, not hidden**: the limit of the basis (2500 with the GP basis, 8000 with the tensor-product basis, below) is a
+    problem of step 2 that names the remedies; the time of a fit is estimated (`server/cost.py`, below) and shown with a warning beyond 2 h and 12 h.
+  * **Requests of earlier versions** (`input.grid` and no `input.points`) read as `steps`: the points of the instrument's grid about `em_step` x
+    `ex_step` (and `abs_step`) nm apart, exactly as before, and the kernel is chosen on those points as before, so they give the same basis. Their
+    `to_dict` keeps `grid`. A request with `points` writes no `grid`.
+* The absorbance (optional) cleaned like the Corrections page, in its range (default: the excitation range), its wavelengths taken as above. A sample
+  without a spectrum is left out when the absorbance is used.
+* **The kernel is chosen on all the data in the ranges** (1.3.0, with `all`/`even`/`adaptive`/`auto`), whichever points are kept: crowded points
+  would otherwise pull the length-scales shorter. The basis is then computed on the kept points with their quadrature weights, so the share of the
+  prior variance it keeps does not depend on their density. The semivariogram view uses the same data (`ModeInfo.choice_data`).
+* **The time of a fit** (`server/cost.py`): seconds = overhead + rate x samples x points x classes (K + dark) x (warm-up + kept iterations), the
+  chains in parallel. The rate is the median over the project's last 5 mblfplus fits (from their `seconds`, sizes and sampler), else a reference
+  (6.6e-5 s, overhead 12 s, from QUICK fits of the test data on the fine grid on a 24-thread desktop: 81 points 76 s, 302 points 251 s). The
+  answer `{seconds, low, high (x0.5, x2), values, calibration: {rate, overhead, source, n}, level, long, very_long}` is in `/domain` and `/check`;
+  the page recomputes it with the classes and sampler of step 4.
 * Every mode is divided by the root mean square of its data (the priors know the scale).
 * **The basis**: the eigenfunctions of a Gaussian process with the quadrature weights of the grid, a separable kernel with one length-scale per axis,
   as many as keep 99.9 % of the prior variance, at most 60 (EEM) / 25 (absorbance). Up to 1.1.0 the kernel was the squared exponential with given
@@ -138,7 +163,7 @@ The draws are thinned per chain to at most `keep` (default 400) before they leav
 ## 4. The request (`core/spec.py`)
 
 `{"model": {kind, K, n_dark, noise, link, slack, deviation, priors, noise_priors, bfp}, "sampler": {preset | chains, warmup, draws, adapt_delta,
-max_treedepth, keep}, "input": {absorbance, partial, covariates, categories, eem_basis, grid, basis, abs_range, em_range, ex_range, min_coverage}, "seed",
+max_treedepth, keep}, "input": {absorbance, partial, covariates, categories, eem_basis, points (1.3.0), grid (before 1.3.0), basis, abs_range, em_range, ex_range, min_coverage}, "seed",
 "allow_few_samples", "loo", "title", "replace"}`, checked in plain English. `em_range`, `ex_range` (1.1.0): `[lo, hi]` nm or null (the whole axis);
 `min_coverage` (1.1.0): 0.05 to 1, default 0.5; all three are part of the cache key of the prepared data, and a request of 1.0 without them reads as before. `categories` (1.1.0): `{key: {coding: reference | sum, reference: level | null}}` for keys of `covariates`;
 `eem_basis` (1.1.0): `gp` | `tensor`. `basis` (1.2.0): also `kernel`, `abs_kernel` (`auto` | `se` | `matern52` | `matern32` | `exp`), `lengths`,
@@ -319,7 +344,7 @@ The OpenFluor export is `GET /{rid}/export?what=openfluor` (section 6). NMF resu
 The page is a row of nine steps, like the Functional PCA page and the add-ons mblf, som and autoencoders (FluoViz's `FpcaStepper` and `FpcaFrame`, fed by
 the page's own state through `provideFpca(ctx)`, `web/components/PlusState.js`): **1 · What to model** (the measurements, "Use samples that lack the
 absorbance", the covariates and categories, the samples used and those left out with the reason; "Use the recommended settings"), **2 · Domain** (the
-ranges, the minimum coverage and the grid spacings with the picture of the points against the limit of the basis, `POST /domain`), **3 · Basis** (the
+ranges, the minimum coverage and how the points are taken (1.3.0: all the data, a share evenly spread or where the samples bend, Automatic; the spacing it gives, the time of a fit, the points over the mean EEM and the density along every axis) with the picture of the points against the limit of the basis, `POST /domain`), **3 · Basis** (the
 basis of the EEM; 1.2.0: per measurement the kernel, the length-scales and the number of functions, each chosen from the data or given, and "What the
 data chose" with the candidates and "Keep these as given values"; "Does the basis resolve the data?" from `POST /check` with the one-click raise, the
 first basis functions from `POST /basis-preview`), **4 · Model and sampler** (MvtBLF+ or BFP with the link, the slack, h and the dark classes, the number of classes, the
@@ -339,7 +364,9 @@ running fits are cancelled and their engine processes stopped; the add-on needs 
 outside FluoViz's environment in the server).
 
 `POST /domain` (body: a fit request; nothing is built but the domain): `{n_samples, units, em, ex, em_full, ex_full, em_step, ex_step, mean, state,
-n_pixels_grid, n_domain, n_em, n_ex, em_kept, ex_kept, n_points, limit, limits: {gp, tensor}, eem_basis, min_coverage, notes, problem, absorbance}`;
+n_pixels_grid, n_domain, n_em, n_ex, em_kept, ex_kept, n_points, limit, limits: {gp, tensor}, eem_basis, min_coverage, notes, problem, absorbance,
+points, curves, cost}` (1.3.0: `points` as in section 2, `curves` `{em, ex, bend_em, bend_ex, density_em, density_ex}` with `adaptive` else null; the
+absorbance has `points` and `curves` `{wl, bend, density}` too);
 `mean` and `state` are images `(n_ex, n_em)` of the instrument's grid (`state`: 0 not in the domain, 1 in the domain but not taken, 2 a point of the
 model); `problem` says in words when the points are over the limit of the basis or fewer than 20; `absorbance` = `{available, n, wl, mean, wl_full,
 wl_step, range, from_excitation, n_kept, kept, problem}` or null. `POST /basis-preview?n=6` (1 to 12; same prepared data and cache as `/check`):
@@ -391,7 +418,9 @@ basis section and `docs/api.md`).
 
 ## 8. Tests
 
-`tests/test_core.py` (grid, modes, basis check, covariates, the settings, what sets the interval, the slack verdict, sizes, correlation, h and the
+`tests/test_points.py` (1.3.0: the placement, the density following the bend and not the noise, Automatic, the request with `points`, a request of
+1.2.0 reading as `steps` with the same points and kernel, `/domain` and `/check` with every way, the kernel the same whichever points are kept, the time
+estimate from the reference and from the project's fits); `tests/test_core.py` (grid, modes, basis check, covariates, the settings, what sets the interval, the slack verdict, sizes, correlation, h and the
 component images on a fit with made-up draws (`tests/fakefit.py`, with a made-up leave-one-out), the report of a failed fit, stopping the engine, the methods;
 1.1.0 items 11 to 13: the `loo` option, the package's LOO run by `engine_job.leave_one_out` on made-up draws, the LOO variables, chains on different
 solutions, classes matched across seeds, the feasible shear, the scan request and its plan, the choice and its checklist), `tests/test_api.py`

@@ -28,10 +28,10 @@
 
 ## Step 2 · Domain
 
-* Card **Fluorescence (EEM)**: **Limit the emission range** and **Limit the excitation range** (each with **From (nm)** / **To (nm)**), **Minimum coverage of a pixel** (0.05 to 1), **Spacing along the emission (nm)**, **Spacing along the excitation (nm)**.
-* Card **Absorbance** (with the absorbance): **Limit the range of the absorbance (otherwise the excitation range)**, **Spacing of the absorbance (nm)**.
+* Card **Fluorescence (EEM)**: **Limit the emission range** and **Limit the excitation range** (each with **From (nm)** / **To (nm)**), **Minimum coverage of a pixel** (0.05 to 1), **Points of the model**: **Automatic** / **All the data** / **Evenly spread** / **Where the samples bend** (and **Spacings (earlier version)** for a model fitted before 1.3.0, with its spacing fields), **Share of the points kept (%)** for the two shares; a sentence says how many points and wavelengths that gives and their mean spacing in nm.
+* Card **Absorbance** (with the absorbance): **Limit the range of the absorbance (otherwise the excitation range)**, **Points of the model** as above with **Share of the wavelengths kept (%)**.
 * **The domain back to the defaults**; **Change the scatter removal (Corrections)**.
-* Numbers **Points of the model** (against the limit of the basis: 2500 with the Gaussian process on the grid, 8000 with the tensor product; a bar under them), **Wavelengths taken**, **Pixels in the domain**, **Absorbance wavelengths**; the chart **Points of the model** (taken / in the domain but not taken / not in the domain), **Mean EEM of the included samples**, **Absorbance: the wavelengths taken**.  Too many points, or fewer than 20, is a problem of the step.
+* Numbers **Points of the model** (against the limit of the basis: 2500 with the Gaussian process on the grid, 8000 with the tensor product; a bar under them), **Wavelengths taken**, **Pixels in the domain**, **Absorbance wavelengths**, **A fit may take** (rough; a callout beyond 2 h, critical beyond 12 h, which never blocks the fit); the chart **Points of the model** (taken / in the domain but not taken / not in the domain), **The points of the model over the mean EEM**, **Where the samples bend** along the emission, the excitation and the absorbance (with the adaptive placement: the density, 1 = even, and the wavelengths kept), **Mean EEM of the included samples**, **Absorbance: the wavelengths taken**.  Step 5's card **What will be fitted** has the rows Domain (how the points are taken) and **A fit may take**.  Too many points, or fewer than 20, is a problem of the step.
 
 ## Step 3 · Basis
 

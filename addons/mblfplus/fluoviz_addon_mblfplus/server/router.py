@@ -38,7 +38,9 @@ from fluoviz.server.helpers import attachment_headers
 from ..core import engine as E
 from ..core import summaries as SM
 from ..core.spec import (BASIS, BASIS_CHOICES, BASIS_COUNTS, BFP_SETTINGS, CODINGS, EEM_BASES, EEM_BASIS_WORDS, GRID, KIND_WORDS, LOO_DEFAULT, MAX_DARK, MAX_DESIGN, MAX_K, MAX_LEVELS, MAX_PIXELS, MIN_COVERAGE,
-                         MAX_PIXELS_TENSOR, MAX_SCAN_FITS, MAX_SCAN_K, MAX_SEEDS, MIN_PER_LEVEL, NOISE_PRIORS, PRESETS, PRIORS, SAFE_BASIS, Config, ScanSpec, SpecError)
+                         MAX_PIXELS_TENSOR, MAX_SCAN_FITS, MAX_SCAN_K, MAX_SEEDS, MIN_PER_LEVEL, NOISE_PRIORS, POINT_METHODS, POINT_SHARES, POINTS_DEFAULT, PRESETS, PRIORS,
+                         SAFE_BASIS, Config, ScanSpec, SpecError)
+from ..core import points as PT
 from . import comparison, exports, fitjob, prep, projection as PJ, scanjob
 from .methods import methods_text, references
 from .payload import for_browser, infos_from
@@ -131,6 +133,8 @@ def defaults():
             "noise_priors": {m: {k: {"default": v[0], "min": v[1], "max": v[2], "label": v[3]} for k, v in keys.items()} for m, keys in NOISE_PRIORS.items()},
             "bfp": {k: {"default": v[0], "min": v[1], "max": v[2], "label": v[3], "whole": v[4]} for k, v in BFP_SETTINGS.items()},
             "grid": {k: {"default": v[0], "min": v[1], "max": v[2]} for k, v in GRID.items()},
+            "points": {"methods": [{"value": k, "label": v} for k, v in POINT_METHODS.items()], "defaults": dict(POINTS_DEFAULT), "auto_points": dict(PT.AUTO_POINTS),
+                       "shares": {k: {"default": v[0], "min": v[1], "max": v[2], "label": v[3]} for k, v in POINT_SHARES.items()}},
             "min_coverage": {"default": MIN_COVERAGE[0], "min": MIN_COVERAGE[1], "max": MIN_COVERAGE[2]},
             "basis": {k: {"default": v[0], "min": v[1], "max": v[2], "label": v[3]} for k, v in BASIS.items()},
             "basis_choices": {k: {"default": v[0], "label": v[2], "options": [{"value": o, "label": lab} for o, lab in v[1].items()]} for k, v in BASIS_CHOICES.items()},
@@ -222,7 +226,11 @@ def check(body: dict):
              "n_basis": int(eem.n_basis) if eem is not None else None}
     from ..core.gpchoice import choice_text
     chosen = [{"name": i.name, "text": choice_text(i.name, i.choice)} for i in prepared.info if i.choice]
-    return {**prepared.public(), "eem_basis": basis, "chosen": chosen, "warnings": words, "suggest": suggest, "ok_to_fit": prepared.N >= 5}
+    from . import cost as CO
+    n_eem = sum(int(i.index.shape[0]) for i in prepared.info if i.name == "fluorescence")
+    n_abs = sum(int(i.index.shape[0]) for i in prepared.info if i.name == "absorbance")
+    return {**prepared.public(), "eem_basis": basis, "chosen": chosen, "warnings": words, "suggest": suggest, "ok_to_fit": prepared.N >= 5,
+            "cost": CO.estimate(p, cfg, prepared.N, n_eem, n_abs)}
 
 
 # ----------------------------------------------------------------------------- fitting

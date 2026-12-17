@@ -132,7 +132,7 @@ def test_manifest_and_framework_hooks(env):
     S, c, active = env
     from support import ADDON
     m = json.loads((ADDON / "manifest.json").read_text())
-    assert m["libraries_in_server"] is False and m["version"] == "1.2.0" and m["conda"] == {"all": []}
+    assert m["libraries_in_server"] is False and m["version"] == "1.3.0" and m["conda"] == {"all": []}
     import fluoviz_addon_mblfplus as addon
     assert addon.__version__ == m["version"]
     if active:
@@ -182,7 +182,7 @@ def test_a_fit_without_stan_and_its_routes(env, fake_engine):
     res = c.get(f"{BASE}/{rid}").json()
     pl = decode(res["payload"])
     assert res["stale_words"] == "" and "fitted" not in pl and "component_images" not in pl
-    assert pl["sampler"]["keep"] == 100 and pl["versions"]["seed"] == 7 and pl["versions"]["addon"] == "1.2.0" and pl["versions"]["fluoviz"]
+    assert pl["sampler"]["keep"] == 100 and pl["versions"]["seed"] == 7 and pl["versions"]["addon"] == "1.3.0" and pl["versions"]["fluoviz"]
     assert pl["use"]["used"] == 2 and pl["classes"][2]["empty"] and pl["classes"][3]["mean_score"]["units"] == "absorbance"
     assert np.asarray(pl["correlation"]["mean"]).shape == (4, 4)
     assert all(a["n_basis"] > 0 and a["n_points"] > 0 for a in pl["adequacy"])

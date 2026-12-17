@@ -1,8 +1,10 @@
 """From FluoViz's functional variables to the modes of the models (SPEC section 2).  numpy only (the vendored packages; no FluoViz import, so it is tested on its own).
 
-* **The grid.** The EEM is taken at grid points about ``em_step`` x ``ex_step`` nm apart (the points of the instrument's grid nearest to that spacing; never averaged: an average
-  of k pixels has a k times smaller noise variance and the measurement-error model, made for single pixels, would no longer hold).  The absorbance likewise every ``abs_step`` nm in
-  its range (default: the excitation range, where BFP links it to the excitation spectra).
+* **The points** (1.3.0, ``core/points.py``, ``eem_selection`` / ``abs_selection``).  All the data, or a share of them evenly spread or placed where the samples bend, on a
+  product grid of the instrument's wavelengths; never averaged: an average of k pixels has a k times smaller noise variance and the measurement-error model, made for single
+  pixels, would no longer hold.  A request of an earlier version (``steps``) takes the points about ``em_step`` x ``ex_step`` (``abs_step``) nm apart, as before.  The absorbance
+  is taken in its range (default: the excitation range, where BFP links it to the excitation spectra).  The kernel is chosen on all the data in the ranges (``steps``: on the
+  kept points, as before).
 * **The scale.** The models work on the raw, non-negative scale (no centring: a class is a non-negative surface); each mode is divided by one number, the root mean square of its
   data (``FunctionalData.rescale``), which the measurement-error priors know (the floor of the absorbance is in absorbance units).
 * **The basis.** A Gaussian-process (Karhunen-Loeve) eigenbasis with the quadrature weights of the grid, a separable kernel with one length-scale per axis on the EEM.
@@ -60,6 +62,8 @@ class ModeInfo:
     basis_kind: str = "gp"             # gp | tensor (the EEM; the absorbance always has the GP basis)
     choice: dict = field(default_factory=dict)   # 1.2.0: what was chosen and how (``gpchoice.choose`` and ``gpchoice.truncation``); {} for a model of an older version
     spectrum: np.ndarray | None = None           # 1.2.0: the cumulative share of the prior variance of the eigenvalues (for the page; not saved with a fit)
+    points: dict = field(default_factory=dict)   # 1.3.0: how the points were taken (``core/points.py``): method, asked, share, n_points, n_total, spacing, counts
+    choice_data: tuple | None = None             # 1.3.0: the samples, axes and positions the kernel was chosen on (for the page; not saved with a fit)
 
     def embed(self, values: np.ndarray) -> np.ndarray:
         """Values at the points ``(..., M)`` -> the kept grid ``(..., n_em, n_ex)`` (NaN where there is no point) | ``(..., n_wl)``."""
@@ -76,7 +80,7 @@ class ModeInfo:
         return {"name": self.name, "axes": [np.asarray(a, float).tolist() for a in self.axes], "units": self.units, "lengthscales": self.lengthscales,
                 "n_basis": self.n_basis, "captured": self.captured, "at_cap": self.at_cap, "n_points": int(self.index.shape[0]),
                 "needed": int(self.needed or self.n_basis), "basis": self.basis_kind,
-                "choice": _plain(self.choice)}
+                "choice": _plain(self.choice), "points": _plain(self.points)}
 
 
 def _plain(v):
@@ -414,30 +418,92 @@ def kept_axes(em: np.ndarray, ex: np.ndarray, grid: dict, em_range=None, ex_rang
     return ke, kx
 
 
-def eem_mode(Y: np.ndarray, em: np.ndarray, ex: np.ndarray, gi: tuple, units: str, grid: dict, basis: dict, kind: str = "gp", em_range=None, ex_range=None
-             ) -> tuple[mp.FunctionalData, ModeInfo, np.ndarray]:
+def _too_many(n: int, limit: int, kind: str, how: str) -> str:
+    """Why an EEM of ``n`` points cannot have the basis ``kind`` (``how`` says how the points were taken), and what to do."""
+    more = (f", or choose the tensor-product basis in step 3, which takes up to {MAX_PIXELS_TENSOR} points" if kind == "gp" and n <= MAX_PIXELS_TENSOR else "")
+    fix = "Increase the spacing along the emission or the excitation" if how == "steps" else "Keep a smaller share of the points"
+    return f"{'With these spacings' if how == 'steps' else 'With these settings'} the EEM has {n} points; the model takes at most {limit} with this basis. {fix}, or narrow the ranges{more}."
+
+
+def eem_selection(Y: np.ndarray, em: np.ndarray, ex: np.ndarray, gi: tuple, grid: dict, em_range, ex_range, points: dict | None, noise: tuple) -> dict:
+    """The emission and excitation wavelengths the model takes (``core/points.py``, or the spacings of ``grid`` for ``steps`` / None), shared by ``eem_mode`` and the
+    Domain step: ``{ke, kx, ie, ix (the positions in the ranges), legacy, how (ModeInfo.points), pick (the bends and densities of the adaptive placement, or None)}``."""
+    from . import points as PT
+    legacy = points is None or points["eem"] == "steps"
+    ie, ix = PT.in_range(em, em_range), PT.in_range(ex, ex_range)
+    if legacy:
+        ke, kx = kept_axes(em, ex, grid, em_range, ex_range)
+        n_total = int((np.isin(gi[0], ie) & np.isin(gi[1], ix)).sum())
+        n = int((np.isin(gi[0], ke) & np.isin(gi[1], kx)).sum())
+        how = {"method": "steps", "asked": "steps", "steps": [float(grid["em_step"]), float(grid["ex_step"])], "n_points": n, "n_total": n_total,
+               "share": n / n_total if n_total else 0.0, "spacing": [PT.spacing(em[ke]), PT.spacing(ex[kx])], "counts": [int(ke.size), int(kx.size)]}
+        return {"ke": ke, "kx": kx, "ie": ie, "ix": ix, "legacy": True, "how": how, "pick": None}
+    if em_range is not None and ie.size < 2:
+        raise SpecError(f"The emission range {em_range[0]:g} to {em_range[1]:g} nm keeps fewer than 2 wavelengths of the EEMs: widen it.")
+    if ex_range is not None and ix.size < 2:
+        raise SpecError(f"The excitation range {ex_range[0]:g} to {ex_range[1]:g} nm keeps fewer than 2 wavelengths of the EEMs: widen it.")
+    Yf = np.asarray(Y, float)
+    with np.errstate(all="ignore"):
+        pos = Yf[np.isfinite(Yf) & (Yf > 0)]
+    floor = noise[0] * (float(np.median(pos)) if pos.size else 1.0)
+    pick = PT.select_eem(Yf, em, ex, gi, ie, ix, points["eem"], points["eem_share"], floor, noise[1])
+    how = {k: pick[k] for k in ("method", "asked", "n_points", "n_total", "share", "spacing", "counts")}
+    return {"ke": pick["ke"], "kx": pick["kx"], "ie": ie, "ix": ix, "legacy": False, "how": how, "pick": pick}
+
+
+def abs_selection(A: np.ndarray, wl: np.ndarray, grid: dict, rng: list, points: dict | None, noise: tuple) -> dict:
+    """The absorbance wavelengths the model takes (as ``eem_selection``): ``{k, inside, legacy, how, pick}``; a range of fewer than 5 wavelengths is refused in words."""
+    from . import points as PT
+    wl = np.asarray(wl, float)
+    inside = np.flatnonzero((wl >= rng[0] - 1e-9) & (wl <= rng[1] + 1e-9))
+    if inside.size < 5:
+        raise SpecError(f"The absorbance spectra have {inside.size} wavelengths between {rng[0]:g} and {rng[1]:g} nm: widen the range of the absorbance.")
+    if points is None or points["abs"] == "steps":
+        k = inside[pick_axis(wl[inside], grid["abs_step"])]
+        how = {"method": "steps", "asked": "steps", "steps": [float(grid["abs_step"])], "n_points": int(k.size), "n_total": int(inside.size),
+               "share": k.size / inside.size, "spacing": [PT.spacing(wl[k])], "counts": [int(k.size)]}
+        return {"k": k, "inside": inside, "legacy": True, "how": how, "pick": None}
+    pick = PT.select_abs(A, wl, inside, points["abs"], points["abs_share"], noise[0], noise[1])
+    how = {"method": pick["method"], "asked": pick["asked"], "n_points": pick["n_points"], "n_total": pick["n_total"], "share": pick["share"],
+           "spacing": [pick["spacing"]], "counts": [pick["n_points"]]}
+    return {"k": pick["k"], "inside": inside, "legacy": False, "how": how, "pick": pick}
+
+
+def eem_mode(Y: np.ndarray, em: np.ndarray, ex: np.ndarray, gi: tuple, units: str, grid: dict, basis: dict, kind: str = "gp", em_range=None, ex_range=None,
+             points: dict | None = None, noise: tuple = (0.02, 0.03)) -> tuple[mp.FunctionalData, ModeInfo, np.ndarray]:
     """The EEM mode from the values at the observed pixels ``Y`` ``(N, m)`` of a domain with axes ``em``, ``ex`` and grid indices ``gi`` of its pixels.  Returns the data, its
     description and the samples that have at least 20 % of the points.  ``kind``: the basis (``gp`` | ``tensor``); ``em_range``, ``ex_range``: the part of the axes kept
-    (``[lo, hi]`` nm, None = the whole axis)."""
+    (``[lo, hi]`` nm, None = the whole axis); ``points``: how the points are taken (``Config.points``; None or ``steps`` = the spacings of ``grid``, as before 1.3.0);
+    ``noise``: the floor (a share of the median signal) and the cv the adaptive placement weighs the bends by."""
+    from . import gpchoice as G
     if kind not in EEM_BASES:
         raise SpecError(f"The basis of the EEM must be one of: {', '.join(EEM_BASES)}.")
-    ke, kx = kept_axes(em, ex, grid, em_range, ex_range)
+    em, ex = np.asarray(em, float), np.asarray(ex, float)
+    sel_ = eem_selection(Y, em, ex, gi, grid, em_range, ex_range, points, noise)
+    ke, kx, ie, ix, legacy = sel_["ke"], sel_["kx"], sel_["ie"], sel_["ix"], sel_["legacy"]
     pe, px = {int(i): k for k, i in enumerate(ke)}, {int(i): k for k, i in enumerate(kx)}
     sel = np.flatnonzero(np.isin(gi[0], ke) & np.isin(gi[1], kx))
     limit = MAX_PIXELS_TENSOR if kind == "tensor" else MAX_PIXELS
     if sel.size > limit:
-        more = (f" or choose the tensor-product basis under Advanced, which takes up to {MAX_PIXELS_TENSOR} points" if kind == "gp" and sel.size <= MAX_PIXELS_TENSOR else "")
-        raise SpecError(f"With these spacings the EEM has {sel.size} points; the model takes at most {limit} with this basis. Increase the spacing along the emission or the "
-                        f"excitation{more}.")
+        raise SpecError(_too_many(int(sel.size), limit, kind, "steps" if legacy else "points"))
     if sel.size < 20:
-        raise SpecError(f"With these spacings the EEM has only {sel.size} points: decrease the spacing.")
+        raise SpecError(f"With {'these spacings' if legacy else 'these settings'} the EEM has only {sel.size} points: "
+                        f"{'decrease the spacing' if legacy else 'keep a larger share of the points'}.")
     index = np.column_stack([[pe[int(i)] for i in gi[0][sel]], [px[int(j)] for j in gi[1][sel]]]).astype(int)
     coords = np.column_stack([em[gi[0][sel]], ex[gi[1][sel]]])
     data = np.asarray(Y, float)[:, sel].T
     has = np.isfinite(data).mean(axis=0) >= 0.2
     m = mp.FunctionalData(coords, data)
-    from . import gpchoice as G
-    ch = _basis_choice(data.T[has], [em[ke], ex[kx]], index, basis, "eem")
+    # the kernel: on the points kept (before 1.3.0), or on all the data in the ranges (the placement decides where the model looks, not what the data are like)
+    if legacy:
+        c_axes, c_index, c_data = [em[ke], ex[kx]], index, data.T
+    else:
+        qe, qx = {int(i): k for k, i in enumerate(ie)}, {int(i): k for k, i in enumerate(ix)}
+        allp = np.flatnonzero(np.isin(gi[0], ie) & np.isin(gi[1], ix))
+        c_axes = [em[ie], ex[ix]]
+        c_index = np.column_stack([[qe[int(i)] for i in gi[0][allp]], [qx[int(j)] for j in gi[1][allp]]]).astype(int)
+        c_data = np.asarray(Y, float)[:, allp]
+    ch = _basis_choice(c_data[has], c_axes, c_index, basis, "eem")
     ls, kern = ch["lengths"], ch["kernel"]
     if kind == "tensor":
         b = TensorBasis(em[ke], ex[kx], ls, basis["energy"], basis["max_basis"], kernel=kern, n_basis=basis.get("n_basis"))
@@ -447,30 +513,36 @@ def eem_mode(Y: np.ndarray, em: np.ndarray, ex: np.ndarray, gi: tuple, units: st
         B, tr = G.kl_points([em[ke], ex[kx]], index, m.weights, kern, ls, basis["energy"], int(basis["max_basis"]), basis.get("n_basis"))
         spec = tr.pop("spectrum")
     m.set_basis(B)
+    how = sel_["how"]
     info = ModeInfo("fluorescence", [em[ke], ex[kx]], index, units, [float(x) for x in ls], int(B.shape[1]), float(tr["captured"]), tr["source"] == "cap",
-                    int(tr["needed"]), kind, dict(ch, truncation=tr, noise=G.noise_check(ch, tr)), spec)
+                    int(tr["needed"]), kind, dict(ch, truncation=tr, noise=G.noise_check(ch, tr)), spec, how, (c_data[has], c_axes, c_index))
     return m, info, has
 
 
-def abs_mode(A: np.ndarray, wl: np.ndarray, grid: dict, basis: dict, rng: list) -> tuple[mp.FunctionalData, ModeInfo, np.ndarray]:
-    """The absorbance mode from the spectra ``A`` ``(N, n_wl)`` (NaN rows = no spectrum) at the wavelengths ``wl``, in the range ``rng``."""
+def abs_mode(A: np.ndarray, wl: np.ndarray, grid: dict, basis: dict, rng: list, points: dict | None = None, noise: tuple = (0.00029, 0.0035)
+             ) -> tuple[mp.FunctionalData, ModeInfo, np.ndarray]:
+    """The absorbance mode from the spectra ``A`` ``(N, n_wl)`` (NaN rows = no spectrum) at the wavelengths ``wl``, in the range ``rng``; ``points`` and ``noise`` as for
+    ``eem_mode`` (the floor in absorbance units)."""
+    from . import gpchoice as G
     wl = np.asarray(wl, float)
-    inside = np.flatnonzero((wl >= rng[0] - 1e-9) & (wl <= rng[1] + 1e-9))
-    if inside.size < 5:
-        raise SpecError(f"The absorbance spectra have {inside.size} wavelengths between {rng[0]:g} and {rng[1]:g} nm: widen the range of the absorbance.")
-    k = inside[pick_axis(wl[inside], grid["abs_step"])]
+    sel_ = abs_selection(A, wl, grid, rng, points, noise)
+    k, inside, legacy = sel_["k"], sel_["inside"], sel_["legacy"]
     data = np.asarray(A, float)[:, k].T
     has = np.isfinite(data).sum(axis=0) >= 3
     m = mp.FunctionalData(wl[k][:, None], data)
-    from . import gpchoice as G
     index = np.arange(k.size)[:, None]
-    ch = _basis_choice(data.T[has], [wl[k]], index, basis, "abs")
+    if legacy:
+        c_axes, c_index, c_data = [wl[k]], index, data.T
+    else:
+        c_axes, c_index, c_data = [wl[inside]], np.arange(inside.size)[:, None], np.asarray(A, float)[:, inside]
+    ch = _basis_choice(c_data[has], c_axes, c_index, basis, "abs")
     ls = [float(x) for x in ch["lengths"]]
     B, tr = G.kl_points([wl[k]], index, m.weights, ch["kernel"], ls, basis.get("energy_abs", basis["energy"]), int(basis["max_basis_abs"]), basis.get("n_basis_abs"))
     spec = tr.pop("spectrum")
     m.set_basis(B)
+    how = sel_["how"]
     info = ModeInfo("absorbance", [wl[k]], index, "absorbance", ls, int(B.shape[1]), float(tr["captured"]), tr["source"] == "cap", int(tr["needed"]), "gp",
-                    dict(ch, truncation=tr, noise=G.noise_check(ch, tr)), spec)
+                    dict(ch, truncation=tr, noise=G.noise_check(ch, tr)), spec, how, (c_data[has], c_axes, c_index))
     return m, info, has
 
 

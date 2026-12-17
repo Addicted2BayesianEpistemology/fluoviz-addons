@@ -7,7 +7,7 @@ It starts FluoViz with the add-on loaded in development mode in this process, on
 absorbance spectra, a numeric covariate ``dose``, a category ``site``), and walks the nine steps of the page (1.1.0):
   1 What to model: the measurements, the samples used and left out (S03 has no absorbance spectrum), the covariate dose and the category site (against the reference b),
     "Use samples that lack the absorbance" (the check then counts every sample), "Use the recommended settings" (which opens step 5);
-  2 Domain: the points of the model against the limit of the basis, the map of the points, the mean EEM, the absorbance wavelengths; a narrower emission range gives fewer
+  2 Domain: the points of the model (Automatic, a share evenly spread with its spacing, where the samples bend with the density charts, the spacings of an earlier version) and the time of a fit, against the limit of the basis, the map of the points, the mean EEM, the absorbance wavelengths; a narrower emission range gives fewer
     points and goes into the request; back to the defaults;
   3 Basis: what the data chose (kernel, length-scales, functions; 1.2.0), each given instead, Keep these as given values, the table "Does the basis resolve the data?", the one-click raise of the largest number of functions, the first basis functions (POST /basis-preview), the
     tensor-product basis;
@@ -197,8 +197,43 @@ def main() -> int:
             check(full and full[0] > 100 and full[1] == 2500, f"the points of the model against the limit of the basis ({full})")
             check(ch.count("[data-mblfplus-domain-eem]") == 1 and ch.count("[data-mblfplus-domain-abs]") == 1, "the mean EEM and the absorbance wavelengths")
             check("of 368" in ch.text("[data-mblfplus-domain-stats]"), "the pixels of the domain against those of the instrument's grid")
-            check(ch.count("[data-mblfplus-grid]") == 3 and ch.count("[data-mblfplus-coverage]") == 1, "the grid spacings and the minimum coverage")
+            check(ch.count("[data-mblfplus-grid]") == 0 and ch.count("[data-mblfplus-points-control]") == 2 and ch.count("[data-mblfplus-coverage]") == 1,
+                  "the choice of the points of every measurement (no spacing to type) and the minimum coverage")
+            gives = ch.text('[data-mblfplus-points-gives="eem"]')
+            check("All the data" in gives and "on average every" in gives, f"Automatic takes all the data of the small test EEM and says the spacing ({gives[:120]})")
+            check(ch.count("[data-mblfplus-time]") == 1 and "about" in ch.text("[data-mblfplus-time]"), "how long a fit may take")
+            check(ch.count("[data-mblfplus-points-over]") == 1, "the points over the mean EEM")
             shot(ch, "02-domain")
+            # a share evenly spread: the user gives the share, the page says the spacing
+            ch.eval("[...document.querySelectorAll('[data-mblfplus-points-method=\"eem\"] button')].find((b) => b.textContent.trim() === 'Evenly spread').click()")
+            ch.wait("document.querySelector('[data-mblfplus-share=\"eem\"]')", 10, "the share field")
+            js_state(ch, "m.P.set.points.eem_share = 0.3; return true;")
+            ch.wait(f"(() => {{ const t = document.querySelector('[data-mblfplus-points]'); return !!t && !t.textContent.includes('{full[0]}'); }})()", 60, "fewer points with a share")
+            ev = js_state(ch, "const a = m.P.domain.ans; return a ? [a.points.method, a.n_points, a.points.spacing, m.requestBody().input.points.eem, 'grid' in m.requestBody().input] : null;")
+            check(ev and ev[0] == "even" and ev[1] < full[0] and ev[2][0] > 10 and ev[3] == "even" and ev[4] is False, f"a share evenly spread: fewer points, the spacing worked out, no grid sent ({ev})")
+            g2 = ch.text('[data-mblfplus-points-gives="eem"]')
+            check(f"{ev[1]} of the" in g2 and "on average every" in g2, f"the sentence says how many points and their mean spacing ({g2[:140]})")
+            shot(ch, "02a-domain-even")
+            # a share where the samples bend: the density along every axis
+            js_state(ch, "m.P.set.points.eem = 'adaptive'; m.P.set.points.abs = 'adaptive'; m.P.set.points.abs_share = 0.4; return true;")
+            ch.wait("document.querySelectorAll('[data-mblfplus-points-density] .js-plotly-plot, [data-mblfplus-points-density].js-plotly-plot').length >= 3", 60, "the density along every axis")
+            ad = js_state(ch, "const a = m.P.domain.ans; return [a.points.method, !!a.curves, a.absorbance && a.absorbance.points.method];")
+            check(ad == ["adaptive", True, "adaptive"], f"the placement where the samples bend, with its density along the emission, the excitation and the absorbance ({ad})")
+            ch.eval("document.querySelector('[data-mblfplus-points-views]').scrollIntoView()")
+            shot(ch, "02c-domain-adaptive")
+            # a model of an earlier version keeps its spacings
+            leg = js_state(ch, "const s = m.settingsFromParams({model: {}, sampler: {}, input: {grid: {em_step: 20, ex_step: 20, abs_step: 10}}}); return [s.points.eem, s.points.abs, s.grid.em_step];")
+            check(leg == ["steps", "steps", 20], f"a model of an earlier version reads back with its spacings ({leg})")
+            js_state(ch, "Object.assign(m.P.set.points, {eem: 'steps', abs: 'steps'}); Object.assign(m.P.set.grid, {em_step: 20, ex_step: 20, abs_step: 10}); return true;")
+            ch.wait("document.querySelectorAll('[data-mblfplus-grid]').length === 3", 10, "the spacings of an earlier version")
+            lg = js_state(ch, "const b = m.requestBody(); return [b.input.points.eem, b.input.grid && b.input.grid.em_step];")
+            check(lg == ["steps", 20], f"its spacings go into the request ({lg})")
+            ch.wait("(() => { const a = document.querySelector('[data-mblfplus-points-gives=\"eem\"]'); return !!a && a.textContent.includes('20'); })()", 60, "the spacing of 20 nm")
+            shot(ch, "02d-domain-legacy")
+            ch.click("[data-mblfplus-domain-reset]")
+            time.sleep(0.6)
+            check(js_state(ch, "return m.P.set.points.eem === 'auto' && m.P.set.points.abs === 'auto' && !('grid' in m.requestBody().input);"), "the points back to Automatic")
+            ch.wait(f"(() => {{ const t = document.querySelector('[data-mblfplus-points]'); return !!t && t.textContent.includes('{full[0]}'); }})()", 60, "all the points again")
             switch(ch, "[data-mblfplus-em-range]")
             time.sleep(0.5)
             js_state(ch, "m.P.set.em_lo = 350; m.P.set.em_hi = 480; return true;")
@@ -388,7 +423,9 @@ def main() -> int:
             summ = ch.text("[data-mblfplus-summary]")
             check(all(w in summ for w in ("Measurements", "Covariates", "Domain", "Basis of the EEM", "Kernels and length-scales", "Model", "Measurement error", "Sampling")), "the summary names every choice")
             check("tensor product" in summ and "dose" in summ, f"the summary says the basis and the covariate ({summ[:160]!r})")
-            check(ch.count("[data-mblfplus-change]") == 8, "a button back to the step of every choice")
+            check(ch.count("[data-mblfplus-change]") == 9, "a button back to the step of every choice")
+            tr = ch.text('[data-mblfplus-row="A fit may take"]') if ch.count('[data-mblfplus-row="A fit may take"]') else ""
+            check("about" in tr and "between" in tr, f"the summary says how long the fit may take ({tr[:120]})")
             check(ch.count("[data-mblfplus-seed]") == 1 and ch.count("[data-mblfplus-title]") == 1, "the seed and the title")
             got = js_state(ch, "const b = m.requestBody(); return [b.input.eem_basis, JSON.stringify(b.input.categories)];")
             check(got == ["tensor", '{"meta:site":{"coding":"reference","reference":"b"}}'], f"the request carries the basis and the category ({got})")

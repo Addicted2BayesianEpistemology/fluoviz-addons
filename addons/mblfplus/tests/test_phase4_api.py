@@ -97,7 +97,7 @@ def test_the_comparison_with_parafac_and_a_pasted_table(world):
     assert out["reference"]["id"] == pf and len(out["pairs"]) == 2 and out["kind"] == "spectra" and out["text"]
     for p in out["pairs"]:
         assert p["verdict"] in ("same", "similar", "different") and p["emission"]["q05"] <= p["emission"]["q95"] and -1 <= p["value"]["median"] <= 1
-    assert out["grid"]["interpolated"] is False                                    # the same wavelengths: read as they are
+    assert out["grid"]["interpolated"] is True                                     # 1.3.0: the excitation of BFP is read on all the absorbance wavelengths (1 nm), finer than the reference's
     assert c.post(f"{BASE}/{rid}/compare", json={"parafac": rid}).status_code == 400
     assert c.post(f"{BASE}/{rid}/compare", json={}).status_code == 400
     # the OpenFluor export of the fit, pasted back: every class is the same as itself

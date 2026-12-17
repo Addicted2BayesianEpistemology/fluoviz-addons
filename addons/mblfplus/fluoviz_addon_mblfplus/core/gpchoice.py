@@ -364,7 +364,7 @@ def residuals(Y: np.ndarray, B: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return rms, cnt
 
 
-def views(Y: np.ndarray, B: np.ndarray, axes: list, index: np.ndarray, ch: dict, spectrum, ids: list, seed: int = 0) -> dict:
+def views(Y: np.ndarray, B: np.ndarray, axes: list, index: np.ndarray, ch: dict, spectrum, ids: list, seed: int = 0, vg_data: tuple | None = None) -> dict:
     """What the page draws for one measurement: the samples ``Y`` ``(N, M)`` in their units, the basis ``B`` ``(M, n)`` of the unit kernel, the choice ``ch`` (with its
     truncation and noise check), ``spectrum`` the cumulative share of the prior variance of the eigenvalues (None for a model of an older version).
 
@@ -377,7 +377,8 @@ def views(Y: np.ndarray, B: np.ndarray, axes: list, index: np.ndarray, ch: dict,
     a, s2 = ch.get("amplitude"), ch.get("noise_variance")
     out = {"n": int(B.shape[1]), "delta": tr.get("delta"), "delta_noise": (ch.get("noise") or {}).get("delta_noise"), "rule": tr.get("rule"),
            "source": tr.get("source"), "ids": list(ids)}
-    out["semivariogram"] = semivariogram(Y, axes, index, ch) if Y.shape[0] >= 2 else []
+    vY, vaxes, vindex = vg_data if vg_data is not None else (Y, axes, index)       # 1.3.0: the data the kernel was chosen on (all the data in the ranges)
+    out["semivariogram"] = semivariogram(vY, vaxes, vindex, ch) if np.asarray(vY).shape[0] >= 2 else []
     scale = float(np.sqrt(a)) if a and a > 0 else float(np.sqrt(np.nanmean(Y ** 2)))
     z = np.random.default_rng(seed).standard_normal((B.shape[1], N_DRAWS))
     out["draws"] = (scale * (B @ z)).T

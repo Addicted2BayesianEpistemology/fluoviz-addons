@@ -11,6 +11,7 @@ import { P, jobs, KINDS, NOISES, PRESETS, ctx, goStep } from './PlusState.js';
 import { loadEngine, prepareEngine, removeEngine, runFit, cancelFit, currentCheckKey } from './PlusActions.js';
 import { PlusStat, nTxt, pct, num, plural, listWords } from './PlusCommon.js';
 import { useCheck, PlusBasisTable } from './PlusSteps.js';
+import { timeWords } from './PlusPoints.js';
 
 // ---------------------------------------------------------------- the Stan engine
 export const PlusEngineCard = {
@@ -57,6 +58,12 @@ function basisWords(b, absorbance) {
   return out.join('; ');
 }
 const word = (list, v) => ((list.find((o) => o.value === v) || {}).label || v);
+/** How the points of a measurement are taken, in words (1.3.0; `steps` = the spacings of a model of an earlier version). */
+function pointsWords(x, which) {
+  const p = x.points || {}, m = p[which], share = `${Number((100 * Number(p[which + '_share'])).toPrecision(3))} %`;
+  if (m === 'steps') return which === 'eem' ? `a point every ${x.grid.em_step} × ${x.grid.ex_step} nm` : `a wavelength every ${x.grid.abs_step} nm`;
+  return { auto: 'the points taken automatically', all: 'all the data', even: `${share} of the points, evenly spread`, adaptive: `${share} of the points, closer where the samples bend` }[m] || m;
+}
 export const PlusCheckCard = {
   name: 'PlusCheckCard',
   components: { Icon, Callout, PlusStat, PlusBasisTable },
@@ -65,6 +72,8 @@ export const PlusCheckCard = {
     const s = computed(() => P.set);
     const issues = computed(() => ctx.allIssues());
     const labels = computed(() => (ans.value && ans.value.covariates ? ans.value.covariates.labels : []));
+    // the time of a fit (rough): the calibration of POST /check with the classes and sampler of the settings (PlusPoints.js)
+    const time = computed(() => (fresh.value && ans.value && ans.value.cost ? timeWords(ans.value.cost, ans.value.n_samples, (ans.value.modes || []).reduce((t, m) => t + m.n_points, 0)) : null));
     const rows = computed(() => {
       const x = s.value, d = P.defaults || {};
       const pr = (d.presets || {})[x.preset];
@@ -73,7 +82,7 @@ export const PlusCheckCard = {
       if (x.absorbance) meas.push(x.partial ? 'the absorbance spectra (samples without one kept)' : 'the absorbance spectra');
       const cats = Object.keys(x.categories || {});
       const dom = [x.emRange ? `emission ${x.em_lo} to ${x.em_hi} nm` : 'the whole emission', x.exRange ? `excitation ${x.ex_lo} to ${x.ex_hi} nm` : 'the whole excitation',
-        `a point every ${x.grid.em_step} × ${x.grid.ex_step} nm`];
+        pointsWords(x, 'eem'), ...(x.absorbance ? [`absorbance: ${pointsWords(x, 'abs')}`] : [])];
       const bfp = x.kind === 'bfp' ? [x.absorbance ? (x.link === 'kasha' ? 'excitation linked to the absorbance' : 'free excitation') : '', x.slack ? 'slack' : '', x.deviation ? 'deviation h' : ''].filter(Boolean) : [];
       return [
         { step: 1, what: 'Measurements', value: listWords(meas) },
@@ -84,6 +93,7 @@ export const PlusCheckCard = {
         { step: 4, what: 'Model', value: `${word(KINDS, x.kind)}, ${plural(x.K, 'class', 'classes')}${x.absorbance && x.n_dark ? ` and ${x.n_dark} dark` : ''}${bfp.length ? `; ${bfp.join(', ')}` : ''}` },
         { step: 4, what: 'Measurement error', value: word(NOISES, x.noise) },
         { step: 4, what: 'Sampling', value: `${sampling}; leave-one-out ${x.loo ? 'on' : 'off'}` },
+        ...(time.value ? [{ step: 2, what: 'A fit may take', value: time.value.text, level: time.value.level }] : []),
       ];
     });
     return { P, fresh, ans, issues, rows, labels, goStep, MODE_NICE, nTxt, pct, num, plural };
@@ -94,7 +104,7 @@ export const PlusCheckCard = {
     <div class="card-body col gap-8">
       <Callout kind="warning" v-for="i in issues.slice(0, 3)" :key="i.message" data-mblfplus-issue>Step {{ i.step }}: {{ i.message }} <button type="button" class="btn sm quiet" @click="goStep(i.step)">Go to step {{ i.step }}</button></Callout>
       <div class="table-wrap"><table class="table mblfplus-summary" data-mblfplus-summary>
-        <tbody><tr v-for="r in rows" :key="r.what"><th>{{ r.what }}</th><td>{{ r.value }}</td><td class="num"><button type="button" class="btn sm quiet" :data-mblfplus-change="r.step" :title="'Change it in step ' + r.step" @click="goStep(r.step)">Step {{ r.step }}</button></td></tr></tbody>
+        <tbody><tr v-for="r in rows" :key="r.what"><th>{{ r.what }}</th><td :class="r.level === 'critical' ? 'bad' : r.level === 'warning' ? 'warn' : ''" :data-mblfplus-row="r.what">{{ r.value }}</td><td class="num"><button type="button" class="btn sm quiet" :data-mblfplus-change="r.step" :title="'Change it in step ' + r.step" @click="goStep(r.step)">Step {{ r.step }}</button></td></tr></tbody>
       </table></div>
       <template v-if="ans">
         <div class="fp-stats">

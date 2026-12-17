@@ -49,7 +49,9 @@ export function freshSettings() {
     kind: 'mvtblf_plus', K: 2, n_dark: 0, noise: 'smooth_max', link: 'kasha', slack: false, deviation: false,
     absorbance: true, partial: false, covariates: [], categories: {}, eem_basis: 'gp', preset: 'standard',
     custom: false, chains: 4, warmup: 1000, draws: 1000, adapt_delta: 0.9, max_treedepth: 10, keep: 400,
-    priors: {}, noise_priors: { fluorescence: {}, absorbance: {} }, bfp: {}, grid: {}, basis: {}, absRange: false, abs_lo: null, abs_hi: null,
+    priors: {}, noise_priors: { fluorescence: {}, absorbance: {} }, bfp: {}, grid: {}, basis: {},
+    points: { eem: 'auto', abs: 'auto', eem_share: 0.25, abs_share: 0.5 },     // 1.3.0: how the points are taken (steps = the spacings of `grid`, a request of an earlier version)
+    absRange: false, abs_lo: null, abs_hi: null,
     emRange: false, em_lo: null, em_hi: null, exRange: false, ex_lo: null, ex_hi: null, min_coverage: 0.5,
     seed: 1, title: '', allow_few: false, loo: true,
   };
@@ -86,7 +88,8 @@ export function prime(d, force = false) {
   const s = P.set;
   const fill = (to, from, f = (x) => x) => { for (const [k, v] of Object.entries(from || {})) if (force || to[k] === undefined) to[k] = f(v.default); };
   fill(s.priors, d.priors); fill(s.grid, d.grid); fill(s.basis, d.basis); fill(s.bfp, d.bfp);
-  fill(s.basis, d.basis_choices); fill(s.basis, d.basis_counts);              // 1.2.0: the kernel, the length-scales and the number of functions (auto / null = from the data)
+  fill(s.basis, d.basis_choices); fill(s.basis, d.basis_counts);
+  if (d.points && force) Object.assign(s.points, Object.fromEntries(Object.entries(d.points.defaults || {})));              // 1.2.0: the kernel, the length-scales and the number of functions (auto / null = from the data)
   for (const [m, keys] of Object.entries(d.noise_priors || {})) { if (!s.noise_priors[m]) s.noise_priors[m] = {}; fill(s.noise_priors[m], keys, short); }
   const r = d.request || {};
   if (!P.primed && !P.restored) {
@@ -136,7 +139,7 @@ export function requestBody(s = P.set) {
   const categories = Object.fromEntries(Object.entries(s.categories || {}).filter(([k]) => s.covariates.includes(k))
     .map(([k, v]) => [k, { coding: v.coding || 'reference', reference: v.coding === 'sum' ? null : (v.reference ?? null) }]));
   const pair = (on, lo, hi) => (on && Number.isFinite(lo) && Number.isFinite(hi) ? [n(lo), n(hi)] : null);
-  const input = { absorbance, partial: absorbance && !!s.partial, covariates: s.covariates.slice(), categories, eem_basis: s.eem_basis || 'gp', grid: { ...s.grid }, basis: basisOf(s.basis),
+  const input = { absorbance, partial: absorbance && !!s.partial, covariates: s.covariates.slice(), categories, eem_basis: s.eem_basis || 'gp', points: { ...s.points }, ...(isLegacyPoints(s) ? { grid: { ...s.grid } } : {}), basis: basisOf(s.basis),
     abs_range: absorbance ? pair(s.absRange, s.abs_lo, s.abs_hi) : null, em_range: pair(s.emRange, s.em_lo, s.em_hi), ex_range: pair(s.exRange, s.ex_lo, s.ex_hi),
     min_coverage: Number.isFinite(Number(s.min_coverage)) ? n(s.min_coverage) : 0.5 };
   return { model, sampler, input, seed: Math.round(n(s.seed)), allow_few_samples: !!s.allow_few, loo: s.loo !== false, title: String(s.title || '').trim() };
@@ -151,6 +154,9 @@ export function settingsFromParams(p) {
     absorbance: !!inp.absorbance, partial: !!inp.partial, covariates: (inp.covariates || []).slice(),
     categories: JSON.parse(JSON.stringify(inp.categories || {})), eem_basis: inp.eem_basis || 'gp', priors: { ...(mo.priors || {}) }, grid: { ...(inp.grid || {}) }, basis: { ...(inp.basis || {}) },
     seed: p.seed ?? 1, title: p.title || '', allow_few: !!p.allow_few_samples, loo: p.loo !== false });
+  // 1.3.0: how the points are taken; a request of an earlier version gave the spacings in nm (`grid`), kept as they were
+  if (inp.points) Object.assign(s.points, inp.points);
+  else if (inp.grid) Object.assign(s.points, { eem: 'steps', abs: 'steps' });
   const presets = (P.defaults && P.defaults.presets) || {};
   const hit = sa.preset ? [sa.preset] : Object.entries(presets).find(([, v]) => v.chains === sa.chains && v.warmup === sa.warmup && v.draws === sa.draws);
   if (hit) { s.preset = hit[0]; s.custom = false; } else s.custom = true;
@@ -166,6 +172,9 @@ export function settingsFromParams(p) {
   return s;
 }
 
+/** The points are taken by the spacings of an earlier version (a model fitted before 1.3.0, read back). */
+export const isLegacyPoints = (s = P.set) => s.points && (s.points.eem === 'steps' || s.points.abs === 'steps');
+
 /** Problems of the settings of step `n` (1 to 5) the page can see itself (plain English; they block the fit).  Step 2 also takes the answer of POST /domain (too many points). */
 export function stepProblems(n, s = P.set, d = P.defaults) {
   const out = [];
@@ -179,6 +188,9 @@ export function stepProblems(n, s = P.set, d = P.defaults) {
     if (pairBad(s.exRange, s.ex_lo, s.ex_hi)) out.push('The range of the excitation must be two wavelengths, the lower first.');
     if (s.absorbance && pairBad(s.absRange, s.abs_lo, s.abs_hi)) out.push('The range of the absorbance must be two wavelengths, the lower first.');
     if (!(Number(s.min_coverage) >= 0.05 && Number(s.min_coverage) <= 1)) out.push('The minimum coverage of a pixel must be between 0.05 and 1.');
+    const sh = (k, lo) => ['even', 'adaptive'].includes(s.points[k]) && !(Number(s.points[k + '_share']) >= lo && Number(s.points[k + '_share']) <= 1);
+    if (sh('eem', 0.01)) out.push('The share of the points of the EEM kept must be between 1 % and 100 %.');
+    if (s.absorbance && sh('abs', 0.02)) out.push('The share of the absorbance wavelengths kept must be between 2 % and 100 %.');
     const dm = P.domain.ans;
     if (dm && P.domain.key === domainKey() && !out.length) {
       if (dm.problem) out.push(dm.problem);
@@ -217,7 +229,7 @@ export function scanBody(c = P.scan.set) {
 /** The settings the answer of POST /domain depends on. */
 export function domainKey(s = P.set) {
   const b = requestBody(s);
-  return JSON.stringify({ g: b.input.grid, e: b.input.em_range, x: b.input.ex_range, a: b.input.abs_range, c: b.input.min_coverage, b: b.input.eem_basis, abs: b.input.absorbance });
+  return JSON.stringify({ g: b.input.grid, p: b.input.points, n: b.model.noise, np: b.model.noise_priors, e: b.input.em_range, x: b.input.ex_range, a: b.input.abs_range, c: b.input.min_coverage, b: b.input.eem_basis, abs: b.input.absorbance });
 }
 
 /** The recommended request of the server (GET /defaults `recommended`: two classes, the absorbance when there is one, the quick preset, no covariates) into the card. */

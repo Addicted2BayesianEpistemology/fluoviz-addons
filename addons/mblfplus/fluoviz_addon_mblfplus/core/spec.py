@@ -9,8 +9,10 @@ A request is ``{"model": {...}, "sampler": {...}, "input": {...}, "seed", "allow
 * ``sampler``: ``preset`` (``quick`` | ``standard`` | ``thorough``) or the numbers themselves;
 * ``loo``: compute the leave-one-out over the samples after sampling (true / false; null = ``LOO_DEFAULT`` of the preset);
 * ``input``: ``absorbance`` (true / false), ``partial`` (true / false: also use the samples that lack the absorbance; their absorbance is missing in the fit and their scores come
-  from the EEM alone), ``covariates`` (keys of numeric variables), ``grid`` (``em_step``, ``ex_step``, ``abs_step`` in nm: the data are taken at grid points
-  about that far apart, never averaged, so that the noise model holds), ``basis`` (``BASIS``: length-scales per axis, the share of the prior variance, the largest sizes),
+  from the EEM alone), ``covariates`` (keys of numeric variables), ``points`` (1.3.0; ``POINTS``: per measurement ``eem`` / ``abs`` = ``auto`` | ``all`` | ``even`` |
+  ``adaptive`` and the share kept ``eem_share`` / ``abs_share``: all the data, or a share evenly spread or placed closer where the samples bend, ``core/points.py``;
+  taken, never averaged, so that the noise model holds), ``grid`` (before 1.3.0: ``em_step``, ``ex_step``, ``abs_step`` in nm; a request with ``grid`` and no
+  ``points`` takes the points about that far apart, as before: ``steps``), ``basis`` (``BASIS``: length-scales per axis, the share of the prior variance, the largest sizes),
   ``abs_range`` (``[lo, hi]`` nm or null = the excitation range), ``em_range`` / ``ex_range`` (``[lo, hi]`` nm or null = the whole axis of the project's EEMs: the part of
   the EEM the model sees), ``min_coverage`` (the share of the samples in which a pixel must be observed to belong to the domain, as on the Functional PCA page),
   ``eem_basis`` (``gp``: the Gaussian-process eigenbasis on the points of the grid, at most ``MAX_PIXELS``
@@ -68,6 +70,10 @@ BFP_SETTINGS = {                 # name: (default, low, high, what, whole number
     "excitation_lengthscale": (None, 3.0, 500.0, "Length-scale of the excitation spectra (nm; empty = a tenth of the range)", False),
 }
 GRID = {"em_step": (10.0, 1.0, 50.0), "ex_step": (10.0, 1.0, 50.0), "abs_step": (10.0, 1.0, 50.0)}
+# 1.3.0: how the points are taken, per measurement (``core/points.py``); ``steps`` = the spacings of ``grid`` (requests of earlier versions)
+POINT_METHODS = {"auto": "Automatic", "all": "All the data", "even": "A share, evenly spread", "adaptive": "A share, more where the samples bend"}
+POINT_SHARES = {"eem_share": (0.25, 0.01, 1.0, "The share of the points of the EEM kept"), "abs_share": (0.5, 0.02, 1.0, "The share of the absorbance wavelengths kept")}
+POINTS_DEFAULT = {"eem": "auto", "abs": "auto", **{k: v[0] for k, v in POINT_SHARES.items()}}
 MIN_COVERAGE = (0.5, 0.05, 1.0)  # the share of the samples in which a pixel must be observed to belong to the domain (the Functional PCA's minimum coverage)
 BASIS = {                        # the Gaussian-process basis of the data: length-scales along each axis (nm), the share of the prior variance, the largest sizes
     "em_lengthscale": (30.0, 3.0, 500.0, "The length-scale of the basis along the emission (nm; used when the length-scales are given)"),
@@ -209,6 +215,22 @@ def _categories(raw, covariates: list) -> dict:
     return out
 
 
+def _points(raw, legacy: bool) -> dict:
+    """``input.points``; with none and a ``grid`` (a request before 1.3.0), the spacings of the grid (``steps``)."""
+    if raw is None:
+        return {**POINTS_DEFAULT, "eem": "steps", "abs": "steps"} if legacy else dict(POINTS_DEFAULT)
+    g = _group(raw, "points", ("eem", "abs", *POINT_SHARES))
+    out = dict(POINTS_DEFAULT)
+    for m, what in (("eem", "of the EEM"), ("abs", "of the absorbance")):
+        v = g.get(m, POINTS_DEFAULT[m])
+        if v not in (*POINT_METHODS, "steps"):
+            raise SpecError(f"How the points {what} are taken must be one of: {', '.join(POINT_METHODS)}.")
+        out[m] = v
+    for k, v in POINT_SHARES.items():
+        out[k] = _num(g, k, v[0], v[1], v[2], v[3])
+    return out
+
+
 def _range(v, what: str) -> list | None:
     """``[lo, hi]`` in nm (the lower first) or None (the whole axis)."""
     if v is None:
@@ -265,6 +287,7 @@ class Config:
     partial: bool = False
     covariates: list = field(default_factory=list)
     grid: dict = field(default_factory=lambda: {k: v[0] for k, v in GRID.items()})
+    points: dict = field(default_factory=lambda: dict(POINTS_DEFAULT))
     basis: dict = field(default_factory=lambda: {**{k: v[0] for k, v in BASIS.items()}, **{k: v[0] for k, v in BASIS_CHOICES.items()}, **{k: None for k in BASIS_COUNTS}})
     abs_range: list | None = None
     em_range: list | None = None
@@ -285,7 +308,7 @@ class Config:
             raise SpecError(f"Unknown setting '{bad[0]}'. Known settings: {', '.join(sorted(top))}.")
         m = _group(b.get("model"), "model", ("kind", "K", "n_dark", "noise", "link", "slack", "deviation", "bfp", "priors", "noise_priors"))
         s = _group(b.get("sampler"), "sampler", ("preset", "chains", "warmup", "draws", "adapt_delta", "max_treedepth", "keep"))
-        i = _group(b.get("input"), "input", ("absorbance", "partial", "covariates", "grid", "basis", "abs_range", "em_range", "ex_range",
+        i = _group(b.get("input"), "input", ("absorbance", "partial", "covariates", "grid", "points", "basis", "abs_range", "em_range", "ex_range",
                                                  "min_coverage", "eem_basis", "categories"))
         c = cls()
         c.kind = _choice(m, "kind", "mvtblf_plus", KINDS, "The model")
@@ -325,6 +348,7 @@ class Config:
         c.eem_basis = _choice(i, "eem_basis", "gp", tuple(EEM_BASES), "The basis of the EEM")
         g = _group(i.get("grid"), "grid", tuple(GRID))
         c.grid = {k: _num(g, k, v[0], v[1], v[2], f"The spacing '{k}' (nm)") for k, v in GRID.items()}
+        c.points = _points(i.get("points"), i.get("grid") is not None)
         c.basis = _basis(i.get("basis"))
         c.abs_range = _range(i.get("abs_range"), "The range of the absorbance")
         c.em_range = _range(i.get("em_range"), "The range of the emission")
@@ -349,14 +373,28 @@ class Config:
         return {"model": {"kind": self.kind, "K": self.K, "n_dark": self.n_dark, "noise": self.noise, "link": self.link, "slack": self.slack, "deviation": self.deviation,
                           "bfp": dict(self.bfp), "priors": dict(self.priors), "noise_priors": {m: dict(v) for m, v in self.noise_priors.items()}},
                 "sampler": {"chains": self.chains, "warmup": self.warmup, "draws": self.draws, "adapt_delta": self.adapt_delta, "max_treedepth": self.max_treedepth, "keep": self.keep},
-                "input": {"absorbance": self.absorbance, "partial": self.partial, "covariates": list(self.covariates), "grid": dict(self.grid), "basis": dict(self.basis),
+                "input": {"absorbance": self.absorbance, "partial": self.partial, "covariates": list(self.covariates), **self._points_dict(), "basis": dict(self.basis),
                           "abs_range": self.abs_range, "em_range": self.em_range, "ex_range": self.ex_range, "min_coverage": self.min_coverage, "eem_basis": self.eem_basis,
                           "categories": {k: dict(v) for k, v in self.categories.items()}},
                 "seed": self.seed, "allow_few_samples": self.allow_few_samples, "loo": self.loo, "title": self.title}
 
+    def point_noise(self) -> dict:
+        """The measurement error the adaptive placement of the points weighs the bends by (``core/points.py``): the medians of the noise priors, ``{"eem": (floor
+        as a share of the median signal, cv), "abs": (floor in absorbance units, cv)}`` (those of ``NOISE_PRIORS`` with the constant noise model)."""
+        pr = self.noise_priors if self.noise != "constant" else {m: {k: v[0] for k, v in d.items()} for m, d in NOISE_PRIORS.items()}
+        return {"eem": (float(pr["fluorescence"]["floor_rel"]), float(pr["fluorescence"]["cv"])), "abs": (float(pr["absorbance"]["floor_raw"]), float(pr["absorbance"]["cv"]))}
+
+    def legacy_points(self) -> bool:
+        """The points by the spacings of ``grid`` (a request before 1.3.0)."""
+        return "steps" in (self.points["eem"], self.points["abs"])
+
+    def _points_dict(self) -> dict:
+        """``points``, and ``grid`` when its spacings are used (so that a request of an earlier version reads back the same)."""
+        return {"points": dict(self.points), **({"grid": dict(self.grid)} if self.legacy_points() else {})}
+
     def input_key(self) -> dict:
         """What the prepared data depend on (the noise priors too: the basis check compares the residual with the noise they expect)."""
-        return {"absorbance": self.absorbance, "partial": self.partial, "covariates": list(self.covariates), "grid": dict(self.grid), "basis": dict(self.basis), "abs_range": self.abs_range,
+        return {"absorbance": self.absorbance, "partial": self.partial, "covariates": list(self.covariates), **self._points_dict(), "basis": dict(self.basis), "abs_range": self.abs_range,
                 "em_range": self.em_range, "ex_range": self.ex_range, "min_coverage": self.min_coverage,
                 "noise_priors": self.noise_priors_list() if self.noise != "constant" else None, "eem_basis": self.eem_basis,
                 "categories": {k: dict(v) for k, v in sorted(self.categories.items())}}

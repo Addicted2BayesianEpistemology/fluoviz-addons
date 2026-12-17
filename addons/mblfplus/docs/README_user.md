@@ -3,7 +3,7 @@
 The page **Experimental methods → Non-negative latent classes** describes your EEMs as a few non-negative classes, each present in every sample with a score,
 and gives every result with its uncertainty. The page is a row of nine steps, like the Functional PCA page: **1 · What to model** (the EEMs, the
 absorbance spectra if you wish, covariates and categories, and which samples are left out and why), **2 · Domain** (the part of the EEM and of the
-absorbance the model sees and the grid of points it takes, with a picture and the number of points against the limit of the basis), **3 · Basis** (the
+absorbance the model sees and the points it takes: all the data, or a share of them evenly spread or placed closer where the samples bend, with the spacing it gives, how long a fit may take, and pictures of the points), **3 · Basis** (the
 smooth building blocks of the classes, whether they resolve the data, and a picture of the first ones), **4 · Model and sampler** (MvtBLF+ or BFP, the
 number of classes, the measurement error, the priors, the length of the sampling, and the scan of the numbers of classes), **5 · Fit**, **6 · Results**
 (tabs Classes, Scores, Covariates, Measurement error, Samples), **7 · Prediction**, **8 · Checks** (tabs Convergence, Leave-one-out, Basis, Stability,

@@ -218,7 +218,7 @@ def test_summaries_of_a_fit_without_stan():
     row = pl["covariates"][0]["classes"][0]
     assert row["sets"] in ("prior", "data", "both") and row["feasible_low_band"]["q05"] <= row["feasible_low_band"]["q95"]
     assert row["feasible_low"] == pytest.approx(row["feasible_low_band"]["median"])
-    assert pl["sampler"]["keep"] == cfg.keep and pl["versions"]["addon"] == "1.2.0" and pl["versions"]["cmdstan"] == "2.36.0" and pl["versions"]["seed"] == cfg.seed
+    assert pl["sampler"]["keep"] == cfg.keep and pl["versions"]["addon"] == "1.3.0" and pl["versions"]["cmdstan"] == "2.36.0" and pl["versions"]["seed"] == cfg.seed
     assert summ["versions"] == pl["versions"] and summ["classes_used"] == 2
     ci = pl.get("component_images")
     if ci is not None:                                                                          # (FluoViz on the path)

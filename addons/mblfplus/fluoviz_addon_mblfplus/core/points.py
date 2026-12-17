@@ -129,8 +129,15 @@ def _error_size(u: np.ndarray, a: np.ndarray) -> float:
     return float(np.sum(0.5 * (g[1:] + g[:-1]) * np.diff(u)) ** 5) if u.size > 1 else 0.0
 
 
-def noise_var(Y: np.ndarray, floor: float, cv: float) -> np.ndarray:
-    """The variance of the measurement error the noise priors expect at every value: ``floor^2 + (cv y)^2``."""
+def noise_var(Y: np.ndarray, floor: float, cv: float, sharp: float | None = None) -> np.ndarray:
+    """The variance of the measurement error the noise priors expect at every value: the smooth maximum of the floor and the proportional part with the sharpness ``sharp``,
+    as the likelihood has it (``mblfplus.noise.noise_sd``, 1.4.0, audit item 6: the fluorescence's sharpness of 0.6 gives about twice the SD of the form below at the knee);
+    without ``sharp`` (requests before 1.4.0) ``floor^2 + (cv y)^2``."""
+    if sharp is not None:
+        from .. import vendor  # noqa: F401  (puts the vendored packages on sys.path)
+        from mblfplus.noise import noise_sd
+        with np.errstate(all="ignore"):
+            return noise_sd(np.maximum(np.asarray(Y, float), 0.0), float(floor), float(cv), float(sharp)) ** 2
     with np.errstate(all="ignore"):
         return floor ** 2 + (cv * np.maximum(np.asarray(Y, float), 0.0)) ** 2
 
@@ -147,7 +154,7 @@ def resolve(method: str, share: float | None, total: int, mode: str) -> tuple[st
 
 # ----------------------------------------------------------------------------- the EEM
 def select_eem(Y: np.ndarray, em: np.ndarray, ex: np.ndarray, gi: tuple, ie: np.ndarray, ix: np.ndarray, method: str, share: float | None,
-               floor: float, cv: float) -> dict:
+               floor: float, cv: float, sharp: float | None = None) -> dict:
     """The emission and excitation wavelengths kept, from the in-range positions ``ie``, ``ix`` of the axes ``em``, ``ex``; ``Y`` ``(N, m)`` the samples at the pixels of
     the domain with grid indices ``gi``.  Returns ``{ke, kx, method, asked, share, n_points, n_total, spacing: [em, ex], counts: [n_em, n_ex], bend: {em, ex} | None,
     density: {em, ex} | None}`` (``asked`` the method of the request, ``method`` what it resolved to)."""
@@ -183,7 +190,7 @@ def select_eem(Y: np.ndarray, em: np.ndarray, ex: np.ndarray, gi: tuple, ie: np.
         else:
             G = np.full((Y.shape[0], ie.size, ix.size), np.nan)
             G[:, rows[inside], cols[inside]] = np.asarray(Y, float)[:, inside]
-            V = noise_var(G, floor, cv)
+            V = noise_var(G, floor, cv, sharp)
             own_e, own_x = float(np.median(np.diff(ue))), float(np.median(np.diff(ux)))
             st_e = int(max(1, round(spacing(ue[place(ue, np.ones(ue.size), ne)]) / own_e)))
             st_x = int(max(1, round(spacing(ux[place(ux, np.ones(ux.size), nx)]) / own_x)))
@@ -207,7 +214,7 @@ def select_eem(Y: np.ndarray, em: np.ndarray, ex: np.ndarray, gi: tuple, ie: np.
 
 
 # ----------------------------------------------------------------------------- the absorbance
-def select_abs(A: np.ndarray, wl: np.ndarray, inside: np.ndarray, method: str, share: float | None, floor: float, cv: float) -> dict:
+def select_abs(A: np.ndarray, wl: np.ndarray, inside: np.ndarray, method: str, share: float | None, floor: float, cv: float, sharp: float | None = None) -> dict:
     """The wavelengths of the absorbance kept, from the in-range positions ``inside`` of ``wl``; ``A`` ``(N, n_wl)`` the spectra (NaN rows = none).  Returns
     ``{k, method, asked, share, n_points, n_total, spacing, bend | None, density | None}``."""
     wl = np.asarray(wl, float)
@@ -225,7 +232,7 @@ def select_abs(A: np.ndarray, wl: np.ndarray, inside: np.ndarray, method: str, s
             G = np.asarray(A, float)[:, inside]
             G = G[np.isfinite(G).any(axis=1)]
             st = int(max(1, round(spacing(u[place(u, np.ones(u.size), n)]) / float(np.median(np.diff(u))))))
-            a = bend(G, u, 1, st, noise_var(G, floor, cv)) if G.shape[0] else np.zeros(u.size)
+            a = bend(G, u, 1, st, noise_var(G, floor, cv, sharp)) if G.shape[0] else np.zeros(u.size)
             d = density(a)
             sel = place(u, d, n)
             out["bend"], out["density"] = a, d

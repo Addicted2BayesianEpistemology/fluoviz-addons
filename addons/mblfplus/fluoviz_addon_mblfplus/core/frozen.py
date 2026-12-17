@@ -232,7 +232,7 @@ class Scorer:
         use = np.asarray(use, bool)
         n = use.shape[0]
         mu, cO_unk, known = self._prior(X, n)
-        mean, lower, upper, sd = (np.full((n, self.K), np.nan) for _ in range(4))
+        mean, lower, upper, sd, lmean, lsd = (np.full((n, self.K), np.nan) for _ in range(6))
         cond = np.full((self.S, n, self.K), np.nan)
         logd = np.full(n, np.nan)
         probs = [(1 - LEVEL) / 2, (1 + LEVEL) / 2]
@@ -248,8 +248,11 @@ class Scorer:
             mean[i] = r["mean"].mean(axis=0) * self.ref_scale
             lower[i], upper[i] = np.quantile(r["draw"], probs, axis=0) * self.ref_scale
             sd[i] = r["draw"].std(axis=0) * self.ref_scale
+            with np.errstate(divide="ignore"):
+                ld = np.log(np.asarray(r["draw"], float) * self.ref_scale)
+            lmean[i], lsd[i] = ld.mean(axis=0), ld.std(axis=0)                      # 1.4.0: the log-scores (log-normal in the model)
             logd[i] = dg.log_mean_exp(c + r["log_integral"])
-        return {"mean": mean, "lower": lower, "upper": upper, "sd": sd, "cond": cond, "log_density": logd, "known": known}
+        return {"mean": mean, "lower": lower, "upper": upper, "sd": sd, "cond": cond, "log_density": logd, "known": known, "log_mean": lmean, "log_sd": lsd}
 
     def fitted(self, d: int, cond: np.ndarray, k: int | None = None) -> np.ndarray:
         """The class part of mode ``d`` (0-based) of every sample, ``mean_s B_d Lambda_d,s eta_s`` with eta_s the conditional mean of a draw, ``(M_d, n)`` in data units; with ``k``

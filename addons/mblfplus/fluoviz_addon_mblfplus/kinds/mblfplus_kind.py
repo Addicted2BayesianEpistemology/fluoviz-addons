@@ -51,7 +51,12 @@ def outputs_for(model: PlusModel) -> list[dict]:
                 {"name": f"{tag}_lo", "label": f"{name}: score, lower 5 % point", "kind": "numeric", "units": u,
                  "description": f"The lower end of the 90 % interval of the score of {name.lower()}."},
                 {"name": f"{tag}_hi", "label": f"{name}: score, upper 95 % point", "kind": "numeric", "units": u,
-                 "description": f"The upper end of the 90 % interval of the score of {name.lower()}."}]
+                 "description": f"The upper end of the 90 % interval of the score of {name.lower()}."},
+                {"name": tag.replace("mblfplus_", "mblfplus_log", 1), "label": f"{name}: log-score (natural log of {u})", "kind": "numeric", "units": f"log({u})",
+                 "description": f"The posterior mean of the natural logarithm of the score of {name.lower()}: the scale the model has the scores on (log-normal), the one "
+                                "for clustering, LDA and distances."},
+                {"name": tag.replace("mblfplus_", "mblfplus_log", 1) + "_sd", "label": f"{name}: uncertainty of the log-score", "kind": "numeric", "units": f"log({u})",
+                 "description": f"The posterior standard deviation of the natural logarithm of the score of {name.lower()}."}]
     out.append({"name": "mblfplus_misfit", "label": "Non-negative classes: misfit of the fluorescence (relative)", "kind": "numeric", "units": "ratio (0 = described exactly)",
                 "description": "The root mean square of the EEM minus the classes, relative to that of the EEM (0 = described exactly)."})
     if "absorbance" in model.names:
@@ -112,6 +117,10 @@ def publish(model: PlusModel, ev: Evaluation, status, flag) -> tuple[dict, dict]
     var: dict = {}
     for k, tag in enumerate(model.tags):
         var[tag], var[f"{tag}_sd"], var[f"{tag}_lo"], var[f"{tag}_hi"] = ev.scores[:, k], ev.sd[:, k], ev.lower[:, k], ev.upper[:, k]
+        lt = tag.replace("mblfplus_", "mblfplus_log", 1)                         # 1.4.0: the log-scores
+        nan = np.full(ev.n, np.nan)
+        var[lt] = ev.log_scores[:, k] if ev.log_scores is not None else nan
+        var[f"{lt}_sd"] = ev.log_sd[:, k] if ev.log_sd is not None else nan
     var["mblfplus_misfit"] = ev.misfit.get("fluorescence", np.full(ev.n, np.nan))
     if "absorbance" in model.names:
         var["mblfplus_misfit_abs"] = ev.misfit.get("absorbance", np.full(ev.n, np.nan))

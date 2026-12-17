@@ -16,13 +16,16 @@ import { num, nTxt, img, arr } from './PlusCommon.js';
 const LABELS = { auto: 'Automatic', all: 'All the data', even: 'Evenly spread', adaptive: 'Where the samples bend', steps: 'Spacings (earlier version)' };
 const LONG_LABELS = { auto: 'automatically', all: 'all the data', even: 'a share, evenly spread', adaptive: 'a share, closer where the samples bend', steps: 'every so many nm (an earlier version)' };
 
-/** The seconds a fit may take: `cal` the calibration ({rate, overhead}), with the current classes and sampler of the settings. */
-export function fitTime(cal, nSamples, nPoints, s = P.set) {
-  if (!cal || !nSamples || !nPoints) return null;
+/** The seconds a fit may take: `cal` the calibration ({rate, overhead}), with the current classes and sampler of the settings; `modes` [{name, points, basis}] (1.4.0: the
+ *  work is samples x sum of points x (functions + classes) x iterations, audit item 9), the absorbance only when it is used. */
+export function fitTime(cal, nSamples, modes, s = P.set) {
+  const ms = (modes || []).filter((m) => m.name !== 'absorbance' || s.absorbance);
+  if (!cal || !nSamples || !ms.length) return null;
   const presets = (P.defaults && P.defaults.presets) || {};
   const sa = s.custom ? s : (presets[s.preset] || { warmup: 1000, draws: 1000 });
   const classes = Math.round(Number(s.K) || 1) + (s.absorbance ? Math.round(Number(s.n_dark) || 0) : 0);
-  return cal.overhead + cal.rate * nSamples * nPoints * classes * ((Number(sa.warmup) || 0) + (Number(sa.draws) || 0));
+  const work = ms.reduce((t, m) => t + (Number(m.points) || 0) * ((Number(m.basis) || 0) + classes), 0);
+  return cal.overhead + cal.rate * nSamples * work * ((Number(sa.warmup) || 0) + (Number(sa.draws) || 0));
 }
 /** A duration in words, rounded as a rough estimate deserves. */
 export function roughTime(s) {
@@ -33,9 +36,9 @@ export function roughTime(s) {
   return h < 48 ? `about ${h < 10 ? h.toFixed(1) : Math.round(h)} h` : `about ${Math.round(h / 24)} days`;
 }
 /** The words and level of the time of a fit: {text, level ('' | warning | critical), long}. */
-export function timeWords(cost, nSamples, nPoints) {
+export function timeWords(cost, nSamples) {
   if (!cost) return null;
-  const sec = fitTime(cost.calibration, nSamples, nPoints);
+  const sec = fitTime(cost.calibration, nSamples, cost.modes);
   if (sec === null) return null;
   const from = cost.calibration.source === 'project' ? `from the ${cost.calibration.n === 1 ? 'earlier fit' : cost.calibration.n + ' latest fits'} of this project` : 'from reference fits on a desktop computer; yours may be faster or slower';
   const level = sec > cost.very_long ? 'critical' : sec > cost.long ? 'warning' : '';

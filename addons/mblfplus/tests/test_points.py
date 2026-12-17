@@ -144,7 +144,8 @@ def test_the_estimate_of_the_time():
     cfg = Config.from_dict({"model": {"K": 2}, "sampler": {"preset": "standard"}})
     ref = CO.estimate(Fake({}), cfg, 24, 300, 0)
     assert ref["calibration"]["source"] == "reference"
-    assert abs(ref["seconds"] - (CO.REF_OVERHEAD + CO.REF_RATE * 24 * 300 * 2 * (cfg.warmup + cfg.draws))) < 1e-6
+    p = cfg.basis["max_basis"]                                                     # 1.4.0: before the basis is chosen, at its largest; the work counts it (audit item 9)
+    assert not ref["basis_known"] and abs(ref["seconds"] - (CO.REF_OVERHEAD + CO.REF_RATE * 24 * 300 * (p + 2) * (cfg.warmup + cfg.draws))) < 1e-6
     big = CO.estimate(Fake({}), cfg, 200, 2500, 0)
     assert big["level"] in ("long", "very_long")
     from fluoviz_addon_mblfplus.server.results import RESULT_KIND

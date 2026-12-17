@@ -83,6 +83,11 @@ def versions(meta: dict, seed: int) -> dict:
     return out
 
 
+def log_tag(tag: str) -> str:
+    """The name of the log-score variable of a score variable: ``mblfplus_c1`` -> ``mblfplus_logc1`` (1.4.0)."""
+    return tag.replace("mblfplus_", "mblfplus_log", 1)
+
+
 def var_tags(fit) -> list[str]:
     """The names of the score variables, class by class (``mblfplus_c<k>``, then ``mblfplus_d<k>`` for the dark classes)."""
     nf = fit.K - fit.n_dark
@@ -174,6 +179,15 @@ def assemble(prepared, cfg, fit, meta: dict, packed: dict, seconds: float) -> tu
                          "caveats": cav}
         var_info[tag + "_sd"] = {"kind": "numeric", "label": f"{name}: uncertainty of the score", "units": u,
                                  "description": f"The posterior standard deviation of the score of {name.lower()}."}
+        lt = log_tag(tag)                                                       # 1.4.0 (audit item 5): the scores on the scale the model has them on
+        variables[lt] = np.asarray(sc["log_mean"][:, k], float)
+        variables[lt + "_sd"] = np.asarray(sc["log_sd"][:, k], float)
+        var_info[lt] = {"kind": "numeric", "label": f"{name}: log-score (natural log of {u})", "units": f"log({u})",
+                        "description": f"The posterior mean of the natural logarithm of the score of {name.lower()}. The model has the scores log-normal (their logarithm is "
+                                       "a linear function of the covariates plus a Gaussian deviation), so the log-scores are the scale for clustering, LDA and distances: "
+                                       "on the scores themselves a few samples with large scores dominate. A difference of 1 is a factor of e (2.7).", "caveats": cav}
+        var_info[lt + "_sd"] = {"kind": "numeric", "label": f"{name}: uncertainty of the log-score", "units": f"log({u})",
+                                "description": f"The posterior standard deviation of the natural logarithm of the score of {name.lower()} (a symmetric error bar on that scale)."}
     for d, v in mis.items():
         nm = infos[d - 1].name
         key = "mblfplus_misfit" if d == 1 else f"mblfplus_misfit_{nm[:3]}"

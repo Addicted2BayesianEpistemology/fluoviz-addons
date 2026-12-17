@@ -33,7 +33,8 @@ export const PlusUse = {
     const scoreKeys = computed(() => {
       const cls = p.value.classes || [];
       const nf = cls.filter((c) => !c.dark).length;
-      return cls.filter((c) => !c.empty).map((c) => `res:${rid.value}:${c.dark ? `mblfplus_d${c.k - nf + 1}` : `mblfplus_c${c.k + 1}`}`);
+      // 1.4.0: the log-scores (the model has the scores log-normal; on the scores themselves a few large samples dominate distances, and LDA assumes Gaussian groups)
+      return cls.filter((c) => !c.empty).map((c) => `res:${rid.value}:${c.dark ? `mblfplus_logd${c.k - nf + 1}` : `mblfplus_logc${c.k + 1}`}`);
     });
     const toCluster = () => go('/cluster', { keys: scoreKeys.value.join(',') });
     const toPlots = () => go('/compare');
@@ -77,9 +78,9 @@ export const PlusUse = {
     <PlusSection title="Variables made by this model" sentence="They appear in the Plots page and in every selector of the program, under the title of this model.">
       <ul class="mblfplus-varlist" data-mblfplus-vars><li v-for="v in vars" :key="v.key" :data-name="v.name"><span class="chip">{{ v.name }}</span> <span class="small">{{ v.label }}</span><span class="muted xs" v-if="v.units"> ({{ v.units }})</span></li></ul>
     </PlusSection>
-    <PlusSection title="Use the class scores" sentence="The scores are numbers like any other: send them to the clustering and classification page, or plot them. Classes that may be empty are left out.">
+    <PlusSection title="Use the class scores" sentence="The scores are numbers like any other: send them to the clustering and classification page, or plot them. The clustering gets the log-scores (mblfplus_logc…): the model has the scores log-normal, so on their own scale a few samples with large scores would dominate every distance. Classes that may be empty are left out.">
       <div class="row wrap">
-        <button type="button" class="btn primary" :disabled="!scoreKeys.length" data-mblfplus-to-cluster @click="toCluster"><Icon name="bullseye" size="16"/>Cluster the samples on their class scores</button>
+        <button type="button" class="btn primary" :disabled="!scoreKeys.length" data-mblfplus-to-cluster @click="toCluster"><Icon name="bullseye" size="16"/>Cluster the samples on their log-scores</button>
         <button type="button" class="btn" data-mblfplus-to-plots @click="toPlots"><Icon name="chart-pie" size="16"/>Plot them</button>
       </div>
       <Callout kind="info">A score is the fluorescence signal of a class, not an amount of a substance, and inside the feasible set the prior decides how the signal is shared between the classes. Distances between samples on the scores carry over better than the scores of one class alone.</Callout>

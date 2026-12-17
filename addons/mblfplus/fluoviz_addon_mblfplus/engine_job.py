@@ -106,6 +106,38 @@ def run(inp: dict, arrays, job: Path) -> dict:
     return {"diagnostics": diag, "info": info, "versions": versions(), "loo": loo}
 
 
+MIN_IS_ESS = 10           # importance draws per held-out sample are doubled until the median effective size over the posterior draws reaches this (1.4.0, audit item 8)
+MAX_IMPORTANCE = 512
+
+
+def adaptive_log_likelihood(model, max_draws: int, n_importance: int, seed: int, min_ess: float = MIN_IS_ESS, max_importance: int = MAX_IMPORTANCE):
+    """``model.marginal_log_likelihood`` (training data, theta integrated exactly, the scores by importance sampling) with the effective size of the importance weights
+    of every sample: the log of a mean of importance weights is biased low (Jensen), by about var(w) / (2 n mean(w)^2), more so for more classes, which would push the
+    one-standard-error choice toward fewer classes.  A sample whose median effective size over the posterior draws is below ``min_ess`` is integrated again with twice
+    the importance draws, up to ``max_importance``.  Returns ``(ll (draws, N), ess_median (N,), ess_min (N,), n_used (N,))``."""
+    import numpy as np
+    from mblfplus.scores import integrate_scores
+    idx = model._index(max_draws)
+    lam, sig2, noise, cO = model._draw_parameters(idx)
+    n = model.modes[0].N
+    mu = model._score_means(idx, model.X, n)
+    c, h, H = model._gaussian_terms([m.data for m in model.modes], lam, sig2, noise, n)
+    rng = np.random.default_rng(seed)
+    out = np.zeros(c.shape)
+    ess_med, ess_min, used = np.zeros(n), np.zeros(n), np.zeros(n, int)
+    for i in range(n):
+        m = int(n_importance)
+        while True:
+            r = integrate_scores(h[:, i], H[:, i], mu[:, i], cO, m, rng=rng)
+            ess = np.asarray(r["ess"], float)
+            if np.median(ess) >= min_ess or 2 * m > max_importance:
+                break
+            m *= 2
+        out[:, i] = c[:, i] + r["log_integral"]
+        ess_med[i], ess_min[i], used[i] = float(np.median(ess)), float(np.min(ess)), m
+    return out, ess_med, ess_min, used
+
+
 def leave_one_out(model, opts: dict, seed: int) -> dict:
     """PSIS-LOO over the samples (the package's ``loo``: every sample held out whole, its scores integrated by importance sampling) on at most ``max_draws`` posterior
     draws, before the draws are thinned for keeping.  A failure here never fails the fit: ``{"error": ...}`` is returned instead."""
@@ -116,12 +148,16 @@ def leave_one_out(model, opts: dict, seed: int) -> dict:
     say(0.9, f"Leave-one-out over the {model.X.shape[0]} samples ({C * idx.size} draws, {int(opts['n_importance'])} importance draws each)")
     t0 = time.time()
     try:
-        L = model.loo(max_draws=int(opts["max_draws"]), n_importance=int(opts["n_importance"]), seed=seed)
+        from mblfplus import diagnostics as dg
+        ll, ess_med, ess_min, used = adaptive_log_likelihood(model, int(opts["max_draws"]), int(opts["n_importance"]), seed)
+        L = dg.loo(ll.reshape(C, -1, ll.shape[1]))
     except Exception as exc:                                             # noqa: BLE001 - the fit itself is kept
         return {"error": f"The leave-one-out could not be computed: {exc}", "seconds": time.time() - t0}
     k = np.asarray(L["pareto_k"], float)
     return {"elpd": float(L["elpd"]), "se": float(L["se"]), "p_loo": float(L["p_loo"]), "pointwise": [float(x) for x in np.asarray(L["pointwise"], float)],
-            "pareto_k": [float(x) for x in k], "n_draws": int(C * idx.size), "n_importance": int(opts["n_importance"]), "seconds": time.time() - t0}
+            "pareto_k": [float(x) for x in k], "n_draws": int(C * idx.size), "n_importance": int(opts["n_importance"]), "seconds": time.time() - t0,
+            "is_ess_median": [float(x) for x in ess_med], "is_ess_min": [float(x) for x in ess_min], "importance_used": [int(x) for x in used],
+            "min_is_ess": MIN_IS_ESS}
 
 
 def main(job: Path) -> int:

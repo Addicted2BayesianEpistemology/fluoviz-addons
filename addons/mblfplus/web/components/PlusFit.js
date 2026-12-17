@@ -73,7 +73,7 @@ export const PlusCheckCard = {
     const issues = computed(() => ctx.allIssues());
     const labels = computed(() => (ans.value && ans.value.covariates ? ans.value.covariates.labels : []));
     // the time of a fit (rough): the calibration of POST /check with the classes and sampler of the settings (PlusPoints.js)
-    const time = computed(() => (fresh.value && ans.value && ans.value.cost ? timeWords(ans.value.cost, ans.value.n_samples, (ans.value.modes || []).reduce((t, m) => t + m.n_points, 0)) : null));
+    const time = computed(() => (fresh.value && ans.value && ans.value.cost ? timeWords(ans.value.cost, ans.value.n_samples) : null));
     const rows = computed(() => {
       const x = s.value, d = P.defaults || {};
       const pr = (d.presets || {})[x.preset];

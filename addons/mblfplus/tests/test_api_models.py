@@ -5,6 +5,8 @@
 * a result made stale (a sample excluded) is refused;
 * the left-out samples scored on the page (``/projection``), the absorbance predicted from the EEM (``/sample/{sid}?predict=absorbance``);
 * the samples without an absorbance spectrum kept in the fit (``input.partial``)."""
+import time
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -31,8 +33,8 @@ def world(tmp_path, monkeypatch):
     S.shutdown()                                                               # the add-on's kinds go with it: the next app registers them again
 
 
-def fit(c, body=BODY):
-    j = run_job(c, f"{BASE}/fit", body, timeout=300)
+def fit(c, body=BODY, timeout=300):
+    j = run_job(c, f"{BASE}/fit", body, timeout=timeout)
     assert j["status"] == "done", j.get("error")
     return j["result"]["rid"]
 
@@ -222,7 +224,10 @@ def test_real_fit_saved_applied_and_partial(real):
     """A quick real fit with the absorbance and a covariate: saved (the save checks that the training scores through the score integral reproduce the fit), applied to its own
     samples (the scores come back) and to new samples of the same chemistry (most are inside); a fit that keeps the sample without an absorbance spectrum."""
     c = real
-    rid = fit(c, {"model": {"kind": "mvtblf_plus", "K": 2}, "sampler": QUICK, "input": {"absorbance": True, "covariates": ["meta:dose"]}, "seed": 3, "loo": False})
+    t0 = time.time()
+    rid = fit(c, {"model": {"kind": "mvtblf_plus", "K": 2}, "sampler": QUICK, "input": {"absorbance": True, "covariates": ["meta:dose"]}, "seed": 3, "loo": False},
+              timeout=900)                                                     # 1.4.0: the basis that resolves the samples is larger (60 EEM functions here, 31 before)
+    print(f"real fit: {time.time() - t0:.0f} s")
     page = c.S.project.get_result(rid)
     out = save(c, rid, "Real plus model")
     mid = out["id"]
@@ -244,7 +249,8 @@ def test_real_fit_saved_applied_and_partial(real):
     load_project(c.S, n=24)
     # seed 6: since 1.3.0 the absorbance is taken at all its 31 wavelengths, and the quick sampler with seed 5 then lands on a run where the scores of the samples with
     # a spectrum are as wide as that of S03 (ratio 0.8 to 0.86; seed 6 gives 2.1, the 16 wavelengths of 1.2.0 gave 2.0): the check below needs a run that mixed
-    rid2 = fit(c, {"model": {"kind": "mvtblf_plus", "K": 2}, "sampler": QUICK, "input": {"absorbance": True, "partial": True}, "seed": 6, "loo": False})
+    rid2 = fit(c, {"model": {"kind": "mvtblf_plus", "K": 2}, "sampler": QUICK, "input": {"absorbance": True, "partial": True}, "seed": 6, "loo": False},
+               timeout=900)
     r3 = c.S.project.get_result(rid2)
     k = list(r3.sample_ids).index("S03")
     assert len(r3.sample_ids) == 24 and np.isfinite(r3.variables["mblfplus_c1"][k]) and np.isnan(r3.variables["mblfplus_misfit_abs"][k])

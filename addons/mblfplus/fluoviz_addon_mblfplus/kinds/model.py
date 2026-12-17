@@ -39,6 +39,8 @@ class Evaluation:
     typical: np.ndarray | None = None  # inside | unusual | outside | unknown
     limits: list = field(default_factory=list)        # per sample the reference it was judged against
     cov_why: list = field(default_factory=list)       # per sample why its covariates are unknown (a level the model does not know, a missing value)
+    log_scores: np.ndarray | None = None              # (n, K) posterior mean of log eta, data units (1.4.0)
+    log_sd: np.ndarray | None = None
 
 
 def _match(axis_data, values, what: str) -> np.ndarray:
@@ -162,6 +164,7 @@ class PlusModel:
         per_value = np.where(usable, r["log_density"] / np.maximum(nv, 1), np.nan)
         ev = Evaluation(n, usable, why, Ys, present, cover, r["known"], r["mean"], r["lower"], r["upper"], r["sd"], r["cond"], r["log_density"], per_value)
         ev.cov_why = cov_why
+        ev.log_scores, ev.log_sd = r.get("log_mean"), r.get("log_sd")
         if not full:
             return ev
         for d, name in enumerate(self.names):

@@ -211,8 +211,11 @@ def check(body: dict):
         key = "energy" if i.name == "fluorescence" else "energy_abs"
         if nc.get("above_noise") and tr.get("source") == "rule" and 1.0 - nc["delta_noise"] > cfg.basis[key] + 1e-12:
             v = float(min(1.0 - nc["delta_noise"], BASIS[key][2]))
+            lat = (i.choice or {}).get("scale") == "latent"                     # 1.4.0: the latent check carries the error of the log-shapes through the exponential
             suggest.append({"key": key, "value": v, "text": f"Leave out at most {100 * (1 - v):.2g} % of the prior variance of the {'EEM' if i.name == 'fluorescence' else 'absorbance'} "
-                            f"basis (now {100 * (1 - cfg.basis[key]):.2g} %): what the basis leaves out would then be no larger than the noise of the data."})
+                            f"basis (now {100 * (1 - cfg.basis[key]):.2g} %): what the basis leaves out "
+                            + ("of the classes' log-shapes, carried through the exponential, would then be no larger than the measurement error the priors expect."
+                               if lat else "would then be no larger than the noise of the data.")})
     if prepared.N < 10:
         words.append(f"Only {prepared.N} samples have what the model needs.")
     for a in prepared.adequacy:
@@ -230,7 +233,8 @@ def check(body: dict):
     n_eem = sum(int(i.index.shape[0]) for i in prepared.info if i.name == "fluorescence")
     n_abs = sum(int(i.index.shape[0]) for i in prepared.info if i.name == "absorbance")
     return {**prepared.public(), "eem_basis": basis, "chosen": chosen, "warnings": words, "suggest": suggest, "ok_to_fit": prepared.N >= 5,
-            "cost": CO.estimate(p, cfg, prepared.N, n_eem, n_abs)}
+            "cost": CO.estimate(p, cfg, prepared.N, n_eem, n_abs, sum(int(i.n_basis) for i in prepared.info if i.name == "fluorescence"),
+                                sum(int(i.n_basis) for i in prepared.info if i.name == "absorbance"))}
 
 
 # ----------------------------------------------------------------------------- fitting

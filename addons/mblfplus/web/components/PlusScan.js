@@ -123,7 +123,7 @@ export const PlusScanCard = {
             <th title="The elpd minus that of the best, with the standard error of the paired difference">Difference to the best</th><th title="The effective number of parameters of the leave-one-out">p_loo</th>
             <th title="Samples whose leave-one-out is unreliable (Pareto k above 0.7)">Pareto k &gt; 0.7</th><th>Convergence</th><th title="Do the chains find the same shape for every class?">Chains agree</th>
             <th title="Smallest congruence of a class with its match in the fits with other seeds (1 = the same shape)">Same with other seeds</th>
-            <th title="The share of the unit shape of one class that can move into another with no change in the fit (median over the draws); 0 = unique">Widest feasible shear</th><th>Time</th><th></th></tr></thead>
+            <th title="The range of the shift between two classes of a kind, both directions, in unit shapes of the other class, with nothing negative beyond the measurement error (median over the draws); 0 = unique">Widest feasible shear</th><th>Time</th><th></th></tr></thead>
           <tbody><tr v-for="r in rows" :key="r.key" :data-mblfplus-scan-row="r.key" :class="{ on: r.key === ch.chosen }">
             <td><b>{{ r.words }}</b><span v-if="r.key === ch.chosen" class="mblfplus-badge ok" data-mblfplus-scan-chosen> choice</span><span v-if="r.key === ch.best && r.key !== ch.chosen" class="mblfplus-badge"> best elpd</span></td>
             <template v-if="r.error"><td colspan="10" class="bad wrap">{{ r.error }}</td></template>

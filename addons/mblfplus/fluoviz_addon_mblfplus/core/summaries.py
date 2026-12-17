@@ -15,7 +15,10 @@ LEVEL = (0.05, 0.5, 0.95)
 # a class "may be empty" when the 5 % quantile of its share of the sizes of its group (fluorescent or dark classes) is below EMPTY_SHARE: its interval reaches zero
 EMPTY_SHARE = 0.01
 # BFP slack: a class "behaves as one fluorophore" when the 95 % quantile of its slack share is below SLACK_SHARE and the median of sigma_r below SLACK_ONE x slack_scale;
-# it is "a group of fluorophores" when the median slack share is at least SLACK_SHARE and the 5 % quantile of sigma_r at least SLACK_GROUP x slack_scale; otherwise undecided
+# it is "a group of fluorophores" when the median slack share is at least SLACK_SHARE and the 5 % quantile of sigma_r at least SLACK_GROUP x slack_scale; otherwise undecided.
+# Since 1.4.0 (audit item 7) the share is the share of the class's light the slack moves (``slack_light_share``, the total-variation distance between the class and the
+# product of its two spectra, both with unit volume), not the share of the variance of the log-surface over the whole domain, which the dark tails dominate (a 35 %
+# departure gave 0.019 there).  5 % of the light moved is a light-weighted RMS departure of about 13 % in the log (TV ~ 0.4 x RMS), above the cv of a fluorimeter.
 SLACK_SHARE = 0.05
 SLACK_ONE = 0.5
 SLACK_GROUP = 0.25
@@ -108,6 +111,31 @@ def correlation(fit) -> dict:
     return {"names": class_names(fit), "mean": C.mean(axis=0), "q05": q[0], "q95": q[1], "prob_positive": (C > 0).mean(axis=0)}
 
 
+def raw_yields(fit) -> np.ndarray | None:
+    """BFP's apparent quantum yields in the units of the data, (draws, K), or None without them.  The fit's phi' is on the data rescaled per mode (fluorescence / s1,
+    absorbance / s2); with eps = v e^-h / phi the yield in the units of the data is phi' s1 / s2, fluorescence units per absorbance unit (1.4.0, audit item 2: before, the
+    rescaled phi' was reported, so two fits of the same instrument gave yields that could not be compared)."""
+    if "log_phi" not in fit.draws or not fit.draws["log_phi"].size:
+        return None
+    y = flat(fit.yields())
+    return y * float(fit.modes[0].scale) / float(fit.modes[1].scale) if len(fit.modes) > 1 else y
+
+
+def slack_light_share(fit, max_draws: int | None = None) -> np.ndarray:
+    """The share of the light of every BFP class that its slack moves, (chain, draw, K): half the weighted L1 distance between the class ``u v e^r / Z`` and the product of its
+    spectra ``u v / Z'``, both with unit volume (a total-variation distance, 0 to 1).  Light-weighted, so the far tails, where a class has almost no light, count as little as
+    their light (audit item 7)."""
+    from mblfplus.model import unit_volume
+    idx = fit._index(max_draws)
+    lay = fit.data_layout
+    em, ex = np.asarray(lay["em_idx"]) - 1, np.asarray(lay["ex_idx"]) - 1
+    x = fit.draws["log_u"][:, idx][:, :, em, :] + fit.draws["log_v"][:, idx][:, :, ex, :]
+    r = fit._slack_draws(idx)
+    w = np.asarray(fit.modes[0].weights, float)
+    S, P = unit_volume(x + r, w), unit_volume(x, w)
+    return 0.5 * np.einsum("m,csmk->csk", w, np.abs(S - P))
+
+
 def slack_verdict(share: dict, sigma: dict, scale: float) -> dict:
     """The reading of a BFP class with slack (report, chapter 5): one fluorophore, a group, or undecided (rule: ``SLACK_SHARE``, ``SLACK_ONE``, ``SLACK_GROUP``)."""
     if share["q95"] < SLACK_SHARE and sigma["median"] < SLACK_ONE * scale:
@@ -120,8 +148,8 @@ def slack_verdict(share: dict, sigma: dict, scale: float) -> dict:
 
 
 def deviation(fit, abs_axis) -> dict | None:
-    """BFP with the deviation h: sigma_h (one for all classes) and h_k on the absorbance wavelengths with its band (the log of the ratio by which the class's absorbance
-    departs from its excitation spectrum; 0 = Kasha's rule holds), with the root mean square of h per class."""
+    """BFP with the deviation h: sigma_h (one for all classes) and h_k on the absorbance wavelengths with its band (the model has eps_k = v_k e^{-h_k} / phi_k, so h is
+    minus the log of the ratio by which the class's absorbance departs from its excitation spectrum: h > 0 = less absorbance; 0 = Kasha's rule holds), with the root mean square of h per class."""
     if not getattr(fit, "deviation", False) or "sigma_h" not in fit.draws or not fit.draws["sigma_h"].size:
         return None
     idx = fit._index(VIEW_DRAWS)
@@ -161,19 +189,21 @@ def classes(fit, infos) -> list[dict]:
     if is_bfp(fit):
         sp = fit.spectra(max_draws=VIEW_DRAWS)
         u, v = flat(sp["u"]), flat(sp["v"])
-        slack = flat(fit.slack_share(max_draws=VIEW_DRAWS)) if getattr(fit, "slack", False) else None
+        slack = flat(slack_light_share(fit, VIEW_DRAWS)) if getattr(fit, "slack", False) else None
+        slack_logvar = flat(fit.slack_share(max_draws=VIEW_DRAWS)) if slack is not None else None          # the package's share of the log-variance, kept as a second number
         sigma_r = flat(fit.draws["sigma_r"][:, fit._index(VIEW_DRAWS)]).astype(float) if slack is not None else None
-        yields = flat(fit.yields()) if "log_phi" in fit.draws and fit.draws["log_phi"].size else None
+        yields = raw_yields(fit)
         dev = deviation(fit, infos[1].axes[0] if len(infos) > 1 else [])
         for k in range(nf):
             out[k]["emission"] = {"x": np.asarray(sp["emission"], float), **band(u[..., k])}
             out[k]["excitation"] = {"x": np.asarray(sp["mu"], float), **band(v[..., k])}
             if slack is not None:
                 out[k]["slack_share"] = scalar(slack[:, k])
+                out[k]["slack_logvar_share"] = scalar(slack_logvar[:, k])
                 out[k]["sigma_r"] = {**scalar(sigma_r[:, k]), "prior_scale": float(fit.slack_scale)}
                 out[k]["slack_verdict"] = slack_verdict(out[k]["slack_share"], out[k]["sigma_r"], float(fit.slack_scale))
             if yields is not None:
-                out[k]["yield"] = scalar(yields[:, k])
+                out[k]["yield"] = {**scalar(yields[:, k]), "units": f"{units[0]} per absorbance unit (unit-volume spectra)"}
             if dev is not None:
                 c = dev["classes"][k]
                 out[k]["deviation"] = {"x": dev["x"], "q05": c["q05"], "median": c["median"], "q95": c["q95"], "rms": c["rms"]}
@@ -184,7 +214,11 @@ def scores(fit) -> dict:
     idx = fit._index(VIEW_DRAWS)
     e = score_draws(fit, idx)
     b = band(e)
-    return {"names": class_names(fit), "median": b["median"], "q05": b["q05"], "q95": b["q95"], "mean": e.mean(axis=0), "sd": e.std(axis=0)}
+    with np.errstate(divide="ignore"):
+        le = np.log(e)
+    # 1.4.0 (audit item 5): the scores are log-normal in the model (log eta = gamma + beta'x + zeta), so their posterior on the log scale is what clustering and LDA need
+    return {"names": class_names(fit), "median": b["median"], "q05": b["q05"], "q95": b["q95"], "mean": e.mean(axis=0), "sd": e.std(axis=0),
+            "log_mean": le.mean(axis=0), "log_sd": le.std(axis=0)}
 
 
 def ratio_rows(fit, x_out: np.ndarray, x_in: np.ndarray) -> list[dict]:
@@ -192,14 +226,17 @@ def ratio_rows(fit, x_out: np.ndarray, x_in: np.ndarray) -> list[dict]:
     of that ratio per draw (the extremes over the shears with the other classes of its kind: ``feasible_set`` with ``x_out`` / ``x_in``) and what sets the interval."""
     names = class_names(fit)
     R = flat(fit.removals(x_out, x_in))                                          # (S, K)
-    fs = fit.feasible_set(max_draws=100, x_out=x_out, x_in=x_in)
+    from .feasible import feasible_set
+    fs = feasible_set(fit, max_draws=100, x_out=x_out, x_in=x_in)                 # 1.4.0: within the noise (audit item 1); the strict bound kept next to it
     ratio = 1.0 - R
     rows = []
     for k in range(fit.K):
         low, high = scalar(1.0 - fs["removal_high"][:, k]), scalar(1.0 - fs["removal_low"][:, k])              # per draw: the extremes of the ratio over the shears
+        slow, shigh = scalar(1.0 - fs["strict_removal_high"][:, k]), scalar(1.0 - fs["strict_removal_low"][:, k])
         r = scalar(ratio[:, k])
         rows.append({"k": k, "name": names[k], "ratio": r, "prob_up": float(np.mean(ratio[:, k] > 1.0)),
                      "feasible_low": low["median"], "feasible_high": high["median"], "feasible_low_band": low, "feasible_high_band": high,
+                     "strict_low": slow["median"], "strict_high": shigh["median"],
                      "sets": what_sets(r, low, high)})
     return rows
 

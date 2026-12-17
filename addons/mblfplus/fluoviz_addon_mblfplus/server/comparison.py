@@ -62,6 +62,12 @@ def reference(p, body: dict) -> dict:
     raise HTTPException(400, "Choose a PARAFAC model of the project ('parafac'), or paste a table of component spectra ('table_text').")
 
 
+def eem_excitation(fit) -> np.ndarray:
+    """The indices into BFP's excitation axis ``mu`` (the union of the excitation wavelengths of the EEM and the absorbance wavelengths) of the excitation wavelengths of the
+    EEM: where the excitation spectrum was measured as excitation (1.4.0, audit item 4)."""
+    return np.unique(np.asarray(fit.data_layout["ex_idx"], int).reshape(-1) - 1)
+
+
 def compare(p, r, fit, body: dict) -> dict:
     """The comparison of the fluorescent classes of the fit ``r`` with the reference of the request (``core.compare``)."""
     ref = reference(p, body or {})
@@ -71,11 +77,13 @@ def compare(p, r, fit, body: dict) -> dict:
     try:
         if SM.is_bfp(fit):
             sp = fit.spectra(max_draws=SM.VIEW_DRAWS)
-            u, v = SM.flat(sp["u"])[..., :nf], SM.flat(sp["v"])[..., :nf]
-            out = CP.compare_spectra(u, v, np.asarray(sp["emission"], float), np.asarray(sp["mu"], float), ref["B"], ref["C"], ref["em"], ref["ex"], names, ref["names"], empty)
+            exi = eem_excitation(fit)                                            # the excitation wavelengths of the EEM, not the absorbance-only ones of the axis mu
+            u, v = SM.flat(sp["u"])[..., :nf], SM.flat(sp["v"])[:, exi][..., :nf]
+            out = CP.compare_spectra(u, v, np.asarray(sp["emission"], float), np.asarray(sp["mu"], float)[exi], ref["B"], ref["C"], ref["em"], ref["ex"], names, ref["names"], empty)
         else:
             f = SM.flat(fit.surfaces(1, max_draws=SM.VIEW_DRAWS))[..., :nf]
-            out = CP.compare_surfaces(f, np.asarray(fit.modes[0].coords, float), ref["B"], ref["C"], ref["em"], ref["ex"], names, ref["names"], empty)
+            out = CP.compare_surfaces(f, np.asarray(fit.modes[0].coords, float), ref["B"], ref["C"], ref["em"], ref["ex"], names, ref["names"], empty,
+                                      np.asarray(fit.modes[0].weights, float))
     except CP.CompareError as exc:
         raise HTTPException(400, str(exc)) from None
     out.update({"reference": {"source": ref["source"], "id": ref["id"], "title": ref["title"], "n_components": len(ref["names"]), "note": ref["note"]},

@@ -57,7 +57,22 @@ def loo_summary(raw: dict | None, nvals: np.ndarray | None = None) -> dict | Non
         text = (f"{bad} of the {n} samples {'has' if bad == 1 else 'have'} a Pareto k above {K_OK}: the model changes noticeably without "
                 f"{'it' if bad == 1 else 'them'} (influential or unusual), so {'its held-out number is' if bad == 1 else 'their held-out numbers are'} rough and the elpd somewhat optimistic. "
                 "Look at them in the Samples tab.")
-    return {"elpd": float(raw["elpd"]), "se": float(raw["se"]), "p_loo": float(raw["p_loo"]), "pointwise": pw, "pareto_k": k, "per_value": pw / nv, "n_values": nv,
+    # 1.4.0 (audit item 8): the effective size of the importance weights of every held-out sample (median over the posterior draws), the importance draws used
+    ess = np.asarray(raw.get("is_ess_median") or [], float)
+    used = np.asarray(raw.get("importance_used") or [], float)
+    ess_out = {}
+    if ess.size:
+        low = int(np.sum(ess < float(raw.get("min_is_ess") or 10)))
+        ess_out = {"is_ess_median": ess, "is_ess_min": np.asarray(raw.get("is_ess_min") or [], float), "importance_used": used, "n_low_ess": low,
+                   "n_raised": int(np.sum(used > float(raw.get("n_importance") or 0)))}
+        if low:
+            text += (f" For {low} sample{'s' if low != 1 else ''} the integral over the class scores stays rough even with {int(used.max())} importance draws (effective "
+                     f"size below {int(raw.get('min_is_ess') or 10)}): {'its' if low == 1 else 'their'} held-out density is biased low, more so with more classes, "
+                     "so the comparison leans toward fewer classes.")
+        elif ess_out["n_raised"]:
+            text += (f" The integral over the class scores needed more importance draws for {ess_out['n_raised']} sample{'s' if ess_out['n_raised'] != 1 else ''} "
+                     f"(up to {int(used.max())}); every sample now has an effective size of at least {int(raw.get('min_is_ess') or 10)}.")
+    return {"elpd": float(raw["elpd"]), "se": float(raw["se"]), "p_loo": float(raw["p_loo"]), "pointwise": pw, "pareto_k": k, "per_value": pw / nv, "n_values": nv, **ess_out,
             "n_bad": bad, "k_max": float(np.nanmax(k)) if np.isfinite(k).any() else None, "n_draws": int(raw.get("n_draws") or 0),
             "n_importance": int(raw.get("n_importance") or 0), "seconds": float(raw.get("seconds") or 0.0), "text": text}
 
@@ -150,22 +165,33 @@ def seed_stability(sigs: list[np.ndarray], groups, names: list[str]) -> dict:
 
 
 # ----------------------------------------------------------------------------- the feasible set
-def feasible_width(fit, max_draws: int = 100) -> dict:
-    """The widest feasible shear between two classes of the same kind, per draw (``feasible_set``: the interval of ``a`` in S_k - a S_l that keeps every shape and every
-    score non-negative; the shapes have unit volume, so ``a`` is the share of one class that can move into the other).  0 = the classes are unique; its median and 90 %
-    interval over the draws, and the pair where it is widest."""
-    if fit.K < 2:
-        return {"median": 0.0, "q05": 0.0, "q95": 0.0, "pair": None, "text": "One class: nothing to mix."}
-    fs = fit.feasible_set(max_draws=max_draws)
-    w = np.asarray(fs["upper"], float) - np.asarray(fs["lower"], float)               # (S, K, K), zero between kinds and on the diagonal
+def _widest(lower, upper):
+    w = np.asarray(upper, float) - np.asarray(lower, float)                         # (S, K, K), zero between kinds and on the diagonal
     w = np.where(np.isfinite(w), w, np.nan)
     per = np.nanmax(w.reshape(w.shape[0], -1), axis=1)
     q = np.nanquantile(per, (0.05, 0.5, 0.95)) if np.isfinite(per).any() else [np.nan] * 3
+    return w, q
+
+
+def feasible_width(fit, max_draws: int = 100) -> dict:
+    """The widest feasible shear between two classes of the same kind, per draw (1.4.0: ``core.feasible.feasible_set``, the interval of ``a`` in S_k - a S_l, eta_l + a eta_k
+    that makes nothing negative beyond the measurement error, audit item 1; the strict bound of a non-negative factorisation, which the far tails of the strictly positive
+    shapes set, as ``strict_*``).  The width is the whole range of ``a``, both directions of the shear (``upper - lower``); the shapes have unit volume, so it is counted in
+    unit shapes of the other class.  0 = the classes are unique; its median and 90 % interval over the draws, and the pair where it is widest."""
+    from .feasible import feasible_set
+    if fit.K < 2:
+        return {"median": 0.0, "q05": 0.0, "q95": 0.0, "pair": None, "strict_median": 0.0, "text": "One class: nothing to mix."}
+    fs = feasible_set(fit, max_draws=max_draws)
+    w, q = _widest(fs["lower"], fs["upper"])
+    _ws, qs = _widest(fs["strict_lower"], fs["strict_upper"])
     med = np.nanmedian(w, axis=0)
     k, l = np.unravel_index(int(np.nanargmax(np.where(np.isfinite(med), med, -np.inf))), med.shape)
     return {"median": float(q[1]), "q05": float(q[0]), "q95": float(q[2]), "pair": [int(k), int(l)],
-            "text": f"Up to {q[1]:.3g} times the unit shape of class {l + 1} can move into class {k + 1} (median over the draws) with no change in the fit"
-                    + (" (more than the whole class: the scores of one class can be near zero in some samples)." if q[1] > 1 else ".")}
+            "strict_median": float(qs[1]), "strict_q05": float(qs[0]), "strict_q95": float(qs[2]),
+            "text": f"The shear between class {k + 1} and class {l + 1} (S{k + 1} - a S{l + 1}, both directions) can range over {q[1]:.3g} unit shapes (median over the draws) "
+                    f"with nothing negative beyond the measurement error, so with no change the data can see"
+                    + (" (more than a whole class: the scores of one class can be near zero in some samples)" if q[1] > 1 else "")
+                    + f"; with exact non-negativity everywhere, which the far tails of the shapes decide, it would be {qs[1]:.3g}."}
 
 
 # ----------------------------------------------------------------------------- choosing

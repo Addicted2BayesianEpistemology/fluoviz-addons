@@ -10,6 +10,11 @@ congruence, with an interval over the posterior draws (review item 19).  numpy a
 The reference spectra are read at the wavelengths of the model: taken as they are when the model's wavelengths are wavelengths of the reference, otherwise interpolated linearly
 inside the reference's range; wavelengths outside it are left out (as OpenFluor and ``component_similarity`` compare the overlapping range only).
 
+The congruence is the discretised L2 inner product, so it is taken with quadrature weights (1.4.0, audit item 4): the trapezoid weights of each axis for the spectra, the
+model's own weights for the surfaces.  Unweighted, an uneven axis weighs each region by how many points it has: the adaptive placement of the points puts them where the
+samples bend, around the peaks, which inflated the congruence (a toy band against a reference with an extra shoulder: 0.954 on an even grid, 0.996 unweighted on points dense at
+the peak, 0.957 with the weights).  BFP's excitation spectra are compared on the excitation wavelengths of the EEM only, not on the absorbance-only wavelengths of its axis.
+
 The classes are paired with the components one to one (Hungarian assignment) on the posterior mean of the similarity; the interval of a pair is the 5 % and 95 % quantiles of its
 congruence over the draws.  A pair is called ``same`` when the median of its congruence (for BFP the smaller of the emission and excitation congruences) is at least ``SAME``
 (0.95, OpenFluor's limit), ``similar`` from ``SIMILAR`` (0.85), ``different`` below.
@@ -28,13 +33,31 @@ class CompareError(ValueError):
     """A comparison that cannot be made (plain English)."""
 
 
-def tucker(P: np.ndarray, Q: np.ndarray) -> np.ndarray:
-    """Tucker congruence between the columns of ``P`` ``(..., m, a)`` and ``Q`` ``(m, b)``: ``(..., a, b)`` (0 for a column of zeros)."""
+def trapezoid_weights(x: np.ndarray) -> np.ndarray:
+    """The trapezoid quadrature weights of the points ``x`` (any order; half the distance between the neighbours, half an interval at the ends), summing to one."""
+    x = np.asarray(x, float).reshape(-1)
+    if x.size < 2:
+        return np.ones(x.size)
+    o = np.argsort(x)
+    xs = x[o]
+    w = np.empty(x.size)
+    w[1:-1] = 0.5 * (xs[2:] - xs[:-2])
+    w[0], w[-1] = 0.5 * (xs[1] - xs[0]), 0.5 * (xs[-1] - xs[-2])
+    out = np.empty(x.size)
+    out[o] = w
+    s = out.sum()
+    return out / s if s > 0 else np.full(x.size, 1.0 / x.size)
+
+
+def tucker(P: np.ndarray, Q: np.ndarray, w: np.ndarray | None = None) -> np.ndarray:
+    """Tucker congruence between the columns of ``P`` ``(..., m, a)`` and ``Q`` ``(m, b)``: ``(..., a, b)`` (0 for a column of zeros), with the quadrature weights ``w`` ``(m,)``
+    of the points (None: all equal, the plain sum)."""
     P = np.asarray(P, float)
     Q = np.asarray(Q, float)
-    num = np.einsum("...ma,mb->...ab", P, Q)
-    na = np.sqrt(np.einsum("...ma,...ma->...a", P, P))
-    nb = np.sqrt(np.einsum("mb,mb->b", Q, Q))
+    w = np.ones(P.shape[-2]) if w is None else np.asarray(w, float).reshape(-1)
+    num = np.einsum("...ma,m,mb->...ab", P, w, Q)
+    na = np.sqrt(np.einsum("...ma,m,...ma->...a", P, w, P))
+    nb = np.sqrt(np.einsum("mb,m,mb->b", Q, w, Q))
     den = na[..., :, None] * nb[None, :]
     return np.where(den > 0, num / np.where(den > 0, den, 1.0), 0.0)
 
@@ -102,8 +125,9 @@ def compare_spectra(u: np.ndarray, v: np.ndarray, em: np.ndarray, ex: np.ndarray
     ke, kx = np.isfinite(B2).all(axis=1), np.isfinite(C2).all(axis=1)
     if ke.sum() < 3 or kx.sum() < 3:
         raise CompareError("The wavelengths of the reference and of the model barely overlap (fewer than 3 common emission or excitation wavelengths): they cannot be compared.")
-    te = tucker(np.asarray(u, float)[:, ke], B2[ke])                         # (S, K, F)
-    tx = tucker(np.asarray(v, float)[:, kx], C2[kx])
+    em, ex = np.asarray(em, float), np.asarray(ex, float)
+    te = tucker(np.asarray(u, float)[:, ke], B2[ke], trapezoid_weights(em[ke]))  # (S, K, F)
+    tx = tucker(np.asarray(v, float)[:, kx], C2[kx], trapezoid_weights(ex[kx]))
     comb = np.abs(te) * np.abs(tx)
     r, c = _assign(comb.mean(axis=0))
     pairs = []
@@ -123,8 +147,9 @@ def compare_spectra(u: np.ndarray, v: np.ndarray, em: np.ndarray, ex: np.ndarray
 
 
 def compare_surfaces(f: np.ndarray, coords: np.ndarray, B: np.ndarray, C: np.ndarray, em_ref: np.ndarray, ex_ref: np.ndarray, names: list, other: list,
-                     empty: list | None = None) -> dict:
-    """MvtBLF+: class surfaces ``f`` ``(S, M, K)`` at the points ``coords`` ``(M, 2)`` (emission, excitation) against the outer products of the reference spectra."""
+                     empty: list | None = None, weights: np.ndarray | None = None) -> dict:
+    """MvtBLF+: class surfaces ``f`` ``(S, M, K)`` at the points ``coords`` ``(M, 2)`` (emission, excitation) against the outer products of the reference spectra, with the
+    quadrature weights ``weights`` ``(M,)`` of the points (the model's; None: equal)."""
     empty = list(empty or [False] * len(names))
     coords = np.asarray(coords, float)
     em_u, ie = np.unique(coords[:, 0], return_inverse=True)
@@ -135,7 +160,7 @@ def compare_surfaces(f: np.ndarray, coords: np.ndarray, B: np.ndarray, C: np.nda
     keep = np.isfinite(R).all(axis=1)
     if keep.sum() < 10:
         raise CompareError("The EEM of the reference and that of the model barely overlap (fewer than 10 common points): they cannot be compared.")
-    t = tucker(np.asarray(f, float)[:, keep], R[keep])                        # (S, K, F)
+    t = tucker(np.asarray(f, float)[:, keep], R[keep], None if weights is None else np.asarray(weights, float)[keep])   # (S, K, F)
     r, c = _assign(np.abs(t).mean(axis=0))
     pairs = []
     for k, j in zip(r, c):

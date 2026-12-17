@@ -124,7 +124,7 @@ def spectra(r, fmt: str) -> bytes:
             for sp in ("emission", "excitation"):
                 for key in ("q05", "median", "q95"):
                     out[f"{tag}_{sp}_{key}"] = _a(c[sp][key])
-            for sc in ("yield", "slack_share", "sigma_r"):
+            for sc in ("yield", "slack_share", "slack_logvar_share", "sigma_r"):
                 if c.get(sc):
                     out[f"{tag}_{sc}"] = _a([c[sc]["q05"], c[sc]["median"], c[sc]["q95"]])
             if c.get("deviation"):
@@ -142,9 +142,11 @@ def spectra(r, fmt: str) -> bytes:
             d = c["deviation"]
             x = _a(d["x"])
             rows += [[c["name"], "deviation h", x[j], _a(d["q05"])[j], _a(d["median"])[j], _a(d["q95"])[j]] for j in range(x.size)]
-        for sc, label in (("yield", "apparent quantum yield"), ("slack_share", "slack share"), ("sigma_r", "sigma_r (slack scale)")):
+        for sc, label in (("yield", "apparent quantum yield"), ("slack_share", "slack share (of the light of the class)"),
+                          ("slack_logvar_share", "slack share of the log-variance (before 1.4.0)"), ("sigma_r", "sigma_r (slack scale)")):
             if c.get(sc):
-                rows.append([c["name"], label, None, c[sc]["q05"], c[sc]["median"], c[sc]["q95"]])
+                unit = c[sc].get("units")
+                rows.append([c["name"], f"{label} ({unit})" if unit else label, None, c[sc]["q05"], c[sc]["median"], c[sc]["q95"]])
     return _csv(["class", "quantity", "wavelength_nm", "q05", "median", "q95"], rows)
 
 
@@ -165,12 +167,13 @@ def covariates(r) -> bytes:
                 pu = pus[row["k"]] or {}
                 rows.append([cv["label"], cv.get("kind", "numeric"), frm, to, row["name"], row["ratio"]["q05"], row["ratio"]["median"], row["ratio"]["q95"], row["prob_up"],
                              lo.get("q05"), row["feasible_low"], lo.get("q95"), hi.get("q05"), row["feasible_high"], hi.get("q95"),
-                             SETS.get(row.get("sets", "unknown"), ""), pu.get("q05"), pu.get("median"), pu.get("q95")])
+                             SETS.get(row.get("sets", "unknown"), ""), pu.get("q05"), pu.get("median"), pu.get("q95"), row.get("strict_low"), row.get("strict_high")])
     if not rows:
         raise HTTPException(400, "This model has no covariates.")
     return _csv(["covariate", "kind", "from (10th percentile, or the level compared with)", "to (90th percentile, or the level)", "class", "ratio q05", "ratio median",
                  "ratio q95", "P(increase)", "feasible low q05", "feasible low median", "feasible low q95", "feasible high q05", "feasible high median", "feasible high q95",
-                 "what sets the interval", "change per unit q05", "change per unit median", "change per unit q95"], rows)
+                 "what sets the interval", "change per unit q05", "change per unit median", "change per unit q95",
+                 "feasible low, strict non-negativity (median)", "feasible high, strict non-negativity (median)"], rows)
 
 
 def _preprocess(p) -> str:
@@ -194,8 +197,8 @@ def openfluor(p, r, fit, fields: dict) -> tuple[bytes, list[dict]]:
         raise HTTPException(400, "Every fluorescent class of this model may be empty: there is nothing to export.")
     sp = fit.spectra(max_draws=SM.VIEW_DRAWS)
     em, mu = np.asarray(sp["emission"], float), np.asarray(sp["mu"], float)
-    ex_axis = np.asarray(fit.modes[0].coords, float)[:, 1]
-    win = (mu >= ex_axis.min() - 1e-9) & (mu <= ex_axis.max() + 1e-9)          # the excitation spectra on the excitation range of the EEM (not the absorbance-only wavelengths)
+    from .comparison import eem_excitation
+    win = eem_excitation(fit)                                                   # 1.4.0: the excitation wavelengths of the EEM only (audit item 4), not every wavelength of mu in its range
     Bm = np.median(SM.flat(sp["u"]), axis=0)[:, keep]
     Cm = np.median(SM.flat(sp["v"]), axis=0)[win][:, keep]
     A = np.asarray(pl["scores"]["median"], float)[:, keep]
@@ -389,11 +392,11 @@ def scan_table(p, r) -> tuple[bytes, list[dict]]:
         lo, cmp_, fw, st = x.get("loo") or {}, x.get("compare") or {}, x.get("feasible") or {}, x.get("seeds") or {}
         rows.append([CHOICE_NAME.get(x["kind"], x["kind"]), x["K"], x.get("n_dark", 0), x.get("seed"), x.get("error") or (x.get("verdict") or {}).get("level"),
                      (x.get("use") or {}).get("used"), lo.get("elpd"), lo.get("se"), lo.get("p_loo"), cmp_.get("elpd_diff"), cmp_.get("se_diff"),
-                     "" if not cmp_ else ("yes" if cmp_.get("within_one_se") else "no"), lo.get("n_bad"), lo.get("k_max"), fw.get("median"),
+                     "" if not cmp_ else ("yes" if cmp_.get("within_one_se") else "no"), lo.get("n_bad"), lo.get("k_max"), fw.get("median"), fw.get("strict_median"),
                      "" if not x.get("chains") else ("yes" if x["chains"].get("agree") else "no"), st.get("min"), x.get("seconds"),
                      "best" if x["key"] == ch.get("best") else "", "chosen" if x["key"] == ch.get("chosen") else ""])
     data = _csv(["model", "fluorescent classes", "dark classes", "seed", "convergence", "classes used", "elpd_loo", "elpd SE", "p_loo", "elpd difference to the best",
-                 "SE of the difference", "within one SE of the best", "samples with Pareto k > 0.7", "largest Pareto k", "widest feasible shear (median)",
+                 "SE of the difference", "within one SE of the best", "samples with Pareto k > 0.7", "largest Pareto k", "widest feasible shear (median)", "widest feasible shear, strict (median)",
                  "chains agree", "smallest congruence over seeds", "seconds", "best", "one-SE choice"], rows)
     notes = []
     try:
@@ -404,8 +407,11 @@ def scan_table(p, r) -> tuple[bytes, list[dict]]:
     notes += [{"subject": "elpd_loo", "text": "The expected log predictive density of every sample held out whole (PSIS-LOO), summed over the samples; higher is better. "
                                               "Compare models of the same data only. The difference to the best has the SE of the paired differences."},
               {"subject": "Pareto k", "text": "Above 0.7 the leave-one-out of a sample is unreliable: the model changes noticeably without it."},
-              {"subject": "widest feasible shear", "text": "The share of the unit shape of one class that can move into another with no change in the fit (0 = unique). "
-                                                           "The solutions inside the feasible set fit equally well: no elpd can choose among them."},
+              {"subject": "widest feasible shear", "text": "The range of the shear S_k - a S_l between two classes of a kind, both directions, in unit shapes of the other "
+                                                           "class, over which nothing becomes negative beyond 2 SDs of the measurement error (0 = unique). The solutions inside "
+                                                           "the feasible set fit equally well: no elpd can choose among them. The strict column asks for exact non-negativity "
+                                                           "everywhere, which the far tails of the shapes, below the noise, decide: it is narrower and overstates how well the "
+                                                           "classes are identified."},
               {"subject": "choice", "text": ch.get("text") or ""}]
     return data, notes
 

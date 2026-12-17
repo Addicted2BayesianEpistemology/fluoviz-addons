@@ -218,7 +218,7 @@ def test_summaries_of_a_fit_without_stan():
     row = pl["covariates"][0]["classes"][0]
     assert row["sets"] in ("prior", "data", "both") and row["feasible_low_band"]["q05"] <= row["feasible_low_band"]["q95"]
     assert row["feasible_low"] == pytest.approx(row["feasible_low_band"]["median"])
-    assert pl["sampler"]["keep"] == cfg.keep and pl["versions"]["addon"] == "1.3.0" and pl["versions"]["cmdstan"] == "2.36.0" and pl["versions"]["seed"] == cfg.seed
+    assert pl["sampler"]["keep"] == cfg.keep and pl["versions"]["addon"] == "1.4.0" and pl["versions"]["cmdstan"] == "2.36.0" and pl["versions"]["seed"] == cfg.seed
     assert summ["versions"] == pl["versions"] and summ["classes_used"] == 2
     ci = pl.get("component_images")
     if ci is not None:                                                                          # (FluoViz on the path)
@@ -385,7 +385,8 @@ def test_the_feasible_width_is_zero_for_one_class():
     cfg.K = 2
     fit2, _m, _p = fake_fit(prep, cfg)
     w = CH.feasible_width(fit2)
-    assert w["median"] >= 0 and w["q05"] <= w["median"] <= w["q95"] and w["pair"] is not None and "with no change in the fit" in w["text"]
+    assert w["median"] >= 0 and w["q05"] <= w["median"] <= w["q95"] and w["pair"] is not None and "measurement error" in w["text"]
+    assert 0 <= w["strict_median"] <= w["median"]                                     # 1.4.0: the strict bound of exact non-negativity is the narrower one
 
 
 def test_the_scan_request_is_checked_and_planned():

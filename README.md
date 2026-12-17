@@ -41,6 +41,10 @@ The Install button always reads `https://github.com/<owner>/fluoviz-addons/relea
 
 | add-ons release | for FluoViz | versions |
 |---|---|---|
+| v1.9.0 | 1.3.2 or newer | common 1.0.4, autoencoders 1.2.1, som 1.1.1, mblf 1.2.1, mblfplus 1.3.0 (mblfplus: the Domain step chooses the points by share — all the data, evenly spread with the mean spacing worked out, or placed where the samples bend (de Boor's equidistribution against the noise) — with views of the kept points and an estimate of the fit time; the kernel is chosen on all the data in the ranges; earlier models give the same points) |
+| v1.9.0 (kept from v1.4.0) | 1.3.0–1.3.1 | common 1.0.2, autoencoders 1.2.0, som 1.1.0, mblf 1.2.0 |
+| v1.9.0 (kept from v1.3.0) | 1.2.x | common 1.0.1, autoencoders 1.1.2, som 1.0.2, mblf 1.1.0 |
+| v1.9.0 (kept from v1.1.0) | 1.1.x | common 1.0.0, autoencoders 1.1.0, som 1.0.0 |
 | v1.8.0 | 1.3.2 or newer | common 1.0.4, autoencoders 1.2.1, som 1.1.1, mblf 1.2.1, mblfplus 1.2.0 (mblfplus: the Gaussian-process basis of the EEM and the absorbance chosen from the data — the kernel among four by likelihood, length-scales fitted on the observed points, the number of functions by the share of prior variance left out with a check against the fitted noise; five views to judge it: kernels, semivariogram, draws, truncation, residuals; every choice can be overridden) |
 | v1.8.0 (kept from v1.4.0) | 1.3.0–1.3.1 | common 1.0.2, autoencoders 1.2.0, som 1.1.0, mblf 1.2.0 |
 | v1.8.0 (kept from v1.3.0) | 1.2.x | common 1.0.1, autoencoders 1.1.2, som 1.0.2, mblf 1.1.0 |

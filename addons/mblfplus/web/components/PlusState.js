@@ -169,6 +169,7 @@ export function settingsFromParams(p) {
   s.min_coverage = inp.min_coverage ?? 0.5;
   const b = inp.basis || {};
   if (!('kernel' in b) && ['em_lengthscale', 'ex_lengthscale', 'abs_lengthscale'].some((k) => k in b)) Object.assign(s.basis, { kernel: 'se', abs_kernel: 'se', lengths: 'given', abs_lengths: 'given' });   // a model of 1.1.0
+  if (Object.keys(b).length && !('scale' in b)) s.basis.scale = 'data';            // a model before 1.4.0 chose its basis on the scale of the data
   return s;
 }
 

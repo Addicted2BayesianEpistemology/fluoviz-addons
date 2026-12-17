@@ -18,6 +18,9 @@ REF_LAKOWICZ = "J. R. Lakowicz (2006). Principles of Fluorescence Spectroscopy, 
 REF_DEBOOR = ("C. de Boor (1974). Good approximation by splines with variable knots. II. In: Conference on the Numerical Solution of Differential Equations, Lecture "
               "Notes in Mathematics 363, Springer, Berlin, 12–20 (equidistribution: the best placement of the points for a given number).")
 REF_GP = "C. E. Rasmussen and C. K. I. Williams (2006). Gaussian Processes for Machine Learning. MIT Press, Cambridge (the marginal likelihood of a Gaussian process, chapter 5)."
+REF_LEONARD = "T. Leonard (1978). Density estimation, stochastic processes and prior information. Journal of the Royal Statistical Society B 40, 113–146."
+REF_LENK = "P. J. Lenk (1991). Towards a practicable Bayesian nonparametric density estimator. Biometrika 78, 531–543."
+REF_REML = "H. D. Patterson and R. Thompson (1971). Recovery of inter-block information when block sizes are unequal. Biometrika 58, 545–554."
 
 
 def references(pl: dict) -> list[str]:
@@ -25,6 +28,8 @@ def references(pl: dict) -> list[str]:
     out = [REF_STAN, REF_NUTS, REF_MGP, REF_LKJ, REF_RHAT]
     if any(((g.get("choice") or {}).get("kernel_source") == "chosen" or (g.get("choice") or {}).get("lengths_source") == "fitted") for g in pl.get("grid") or []):
         out.append(REF_GP)
+        if any((g.get("choice") or {}).get("scale") == "latent" for g in pl.get("grid") or []):
+            out += [REF_LEONARD, REF_LENK, REF_REML]
     if any((g.get("points") or {}).get("method") == "adaptive" for g in pl.get("grid") or []):
         out.append(REF_DEBOOR)
     if m.get("kind") == "bfp":
@@ -49,6 +54,14 @@ def _choice_words(ch: dict, ls: str) -> str:
     if not ch:
         return ""
     k, l = ch.get("kernel_source"), ch.get("lengths_source")
+    if ch.get("scale") == "latent" and (k == "chosen" or l == "fitted"):
+        what = ("the kernel chosen among the squared-exponential, Matern 5/2, Matern 3/2 and exponential kernels, and its length-scales fitted" if k == "chosen" and l == "fitted"
+                else "the kernel chosen among the squared-exponential, Matern 5/2, Matern 3/2 and exponential kernels at the given length-scales" if k == "chosen"
+                else "the length-scales fitted")
+        return (f" ({what}, by maximum marginal likelihood of the logarithms of the samples, which the model writes as normalised exponentials of the process "
+                "(Leonard 1978; Lenk 1991): each sample's logarithm taken as a latent log-shape plus a constant of its own, integrated out by restricted maximum "
+                "likelihood (Patterson and Thompson 1971), with the measurement error the noise priors expect carried through the logarithm by the delta method and "
+                "values below three times it left out)")
     if k == "chosen" and l == "fitted":
         return (" (the kernel chosen among the squared-exponential, Matern 5/2, Matern 3/2 and exponential kernels, and its length-scales fitted, by maximum marginal "
                 "likelihood of the samples as they are, each on the points it has)")
@@ -89,6 +102,9 @@ def _rule_words(ch: dict) -> str:
                 "truncation error of the latent functions")
     if tr.get("source") == "given":
         return "; the number of functions given"
+    if tr.get("source") == "samples":
+        return (f"; more than the {tr.get('rule')} that leave out at most {100 * float(tr.get('delta', 0.001)):.2g} % of the eigenvalue sum of the latent log-shapes: "
+                "the fewest with which the projection of every sample on the basis leaves a residual within the measurement error the noise priors expect")
     if tr.get("source") == "cap":
         return f"; stopped at the largest number allowed, {tr.get('needed')} would have left out at most {100 * float(tr.get('delta', 0.001)):.2g} %"
     return ""

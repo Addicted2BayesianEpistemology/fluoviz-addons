@@ -191,7 +191,7 @@ def test_the_truncation_error_is_compared_with_the_noise():
     brings it down to the noise (the clean absorbance of the test data needs it, the EEM does not), and with it the basis check passes."""
     X, A, ids, meta = project_data()
     from support import ABS_WL
-    cfg = Config.from_dict({"input": {"absorbance": True}})
+    cfg = Config.from_dict({"input": {"absorbance": True, "basis": {"scale": "data"}}})        # the data scale of 1.3.0 (the latent scale: test_latent.py)
     m2, i2, h2 = D.abs_mode(A, ABS_WL, cfg.grid, cfg.basis, [250.0, 400.0])
     nc = i2.choice["noise"]
     assert nc["above_noise"] and nc["error_sd"] > nc["noise_sd"] and 1e-5 <= nc["delta_noise"] < 0.001
@@ -209,11 +209,11 @@ def test_the_truncation_error_is_compared_with_the_noise():
 
 def test_check_offers_the_smaller_share(env):
     S, c = env
-    ck = decode(c.post(f"{BASE}/check", json={"input": {"absorbance": True}}).json())
+    ck = decode(c.post(f"{BASE}/check", json={"input": {"absorbance": True, "basis": {"scale": "data"}}}).json())     # the data scale of 1.3.0
     sg = [x for x in ck["suggest"] if x["key"] == "energy_abs"]
     assert sg and 0.999 < sg[0]["value"] <= 0.99999 and "noise" in sg[0]["text"]
     assert not [x for x in ck["suggest"] if x["key"] == "energy"]
-    ck2 = decode(c.post(f"{BASE}/check", json={"input": {"absorbance": True, "basis": {"energy_abs": sg[0]["value"]}}}).json())
+    ck2 = decode(c.post(f"{BASE}/check", json={"input": {"absorbance": True, "basis": {"energy_abs": sg[0]["value"], "scale": "data"}}}).json())
     assert not [x for x in ck2["suggest"] if x["key"] == "energy_abs"]
 
 

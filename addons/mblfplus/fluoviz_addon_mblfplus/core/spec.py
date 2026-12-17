@@ -90,17 +90,19 @@ BASIS = {                        # the Gaussian-process basis of the data: lengt
 KERNEL_CHOICES = {"auto": "Chosen from the data", "se": "Squared exponential (infinitely smooth)", "matern52": "Matern 5/2 (twice differentiable)",
                   "matern32": "Matern 3/2 (once differentiable)", "exp": "Exponential (continuous, rough)"}
 LENGTH_CHOICES = {"auto": "Fitted to the data", "given": "Given"}
+SCALE_CHOICES = {"latent": "The log-shapes of the classes (the model's own scale)", "data": "The samples in their units (before version 1.4.0)"}
 BASIS_CHOICES = {                # name: (default, options, what)
     "kernel": ("auto", KERNEL_CHOICES, "The kernel of the EEM"),
     "abs_kernel": ("auto", KERNEL_CHOICES, "The kernel of the absorbance"),
     "lengths": ("auto", LENGTH_CHOICES, "The length-scales of the EEM"),
     "abs_lengths": ("auto", LENGTH_CHOICES, "The length-scale of the absorbance"),
+    "scale": ("latent", SCALE_CHOICES, "The scale the kernel is chosen on"),
 }
 BASIS_COUNTS = {                 # name: (low, high, what); None (the default) = the number the truncation rule gives, at most the largest number
     "n_basis": (2, 150, "The number of basis functions of the EEM"),
     "n_basis_abs": (2, 80, "The number of basis functions of the absorbance"),
 }
-LEGACY_BASIS = {"kernel": "se", "abs_kernel": "se", "lengths": "given", "abs_lengths": "given"}
+LEGACY_BASIS = {"kernel": "se", "abs_kernel": "se", "lengths": "given", "abs_lengths": "given", "scale": "data"}
 MAX_PIXELS = 2500                # the EEM points the model may get with the GP basis on the grid (the basis needs an eigen-decomposition of a matrix of this size)
 # with the tensor-product basis no matrix of the size of the grid is decomposed (two small ones, one per axis); what limits the grid is then the size of the data of the Stan
 # program (three arrays of points x basis functions per measurement) and the time of a fit, which grows in proportion to the points (SPEC section 2)
@@ -188,7 +190,12 @@ def _basis(raw) -> dict:
         bs = {**bs, "energy_abs": bs["energy"]}
     out = {k: _num(bs, k, v[0], v[1], v[2], v[3], integer=(k == "max_basis" or k == "max_basis_abs")) for k, v in BASIS.items()}
     legacy = any(k in bs for k in ("em_lengthscale", "ex_lengthscale", "abs_lengthscale")) and not any(k in bs for k in BASIS_CHOICES)
+    # 1.4.0: a basis group that names any setting but not ``scale`` is a request of an earlier version (its ``to_dict`` wrote every key): the kernel on the data, as then
+    before_latent = bool(bs) and "scale" not in bs
     for k, (default, options, what) in BASIS_CHOICES.items():
+        if k == "scale":
+            out[k] = _choice(bs, k, "data" if (legacy or before_latent) else default, tuple(options), what)
+            continue
         out[k] = _choice(bs, k, LEGACY_BASIS[k] if legacy else default, tuple(options), what)
     for k, (lo, hi, what) in BASIS_COUNTS.items():
         out[k] = None if bs.get(k) is None else _num(bs, k, None, lo, hi, what, integer=True)
@@ -380,9 +387,13 @@ class Config:
 
     def point_noise(self) -> dict:
         """The measurement error the adaptive placement of the points weighs the bends by (``core/points.py``): the medians of the noise priors, ``{"eem": (floor
-        as a share of the median signal, cv), "abs": (floor in absorbance units, cv)}`` (those of ``NOISE_PRIORS`` with the constant noise model)."""
+        as a share of the median signal, cv, sharpness), "abs": (floor in absorbance units, cv, sharpness)}`` (those of ``NOISE_PRIORS`` with the constant noise model)."""
         pr = self.noise_priors if self.noise != "constant" else {m: {k: v[0] for k, v in d.items()} for m, d in NOISE_PRIORS.items()}
-        return {"eem": (float(pr["fluorescence"]["floor_rel"]), float(pr["fluorescence"]["cv"])), "abs": (float(pr["absorbance"]["floor_raw"]), float(pr["absorbance"]["cv"]))}
+        # 1.4.0 (audit item 6): the sharpness too, so that the placement weighs the bends by the smooth maximum the likelihood has; a request of an earlier version
+        # (its basis without ``scale``) keeps the k = 2 form it was placed with (sharpness None), so that it gives the same points
+        new = self.basis.get("scale") == "latent"
+        return {"eem": (float(pr["fluorescence"]["floor_rel"]), float(pr["fluorescence"]["cv"]), float(pr["fluorescence"]["sharp"]) if new else None),
+                "abs": (float(pr["absorbance"]["floor_raw"]), float(pr["absorbance"]["cv"]), float(pr["absorbance"]["sharp"]) if new else None)}
 
     def legacy_points(self) -> bool:
         """The points by the spacings of ``grid`` (a request before 1.3.0)."""
@@ -394,10 +405,13 @@ class Config:
 
     def input_key(self) -> dict:
         """What the prepared data depend on (the noise priors too: the basis check compares the residual with the noise they expect)."""
-        return {"absorbance": self.absorbance, "partial": self.partial, "covariates": list(self.covariates), **self._points_dict(), "basis": dict(self.basis), "abs_range": self.abs_range,
-                "em_range": self.em_range, "ex_range": self.ex_range, "min_coverage": self.min_coverage,
-                "noise_priors": self.noise_priors_list() if self.noise != "constant" else None, "eem_basis": self.eem_basis,
-                "categories": {k: dict(v) for k, v in sorted(self.categories.items())}}
+        out = {"absorbance": self.absorbance, "partial": self.partial, "covariates": list(self.covariates), **self._points_dict(), "basis": dict(self.basis), "abs_range": self.abs_range,
+               "em_range": self.em_range, "ex_range": self.ex_range, "min_coverage": self.min_coverage,
+               "noise_priors": self.noise_priors_list() if self.noise != "constant" else None, "eem_basis": self.eem_basis,
+               "categories": {k: dict(v) for k, v in sorted(self.categories.items())}}
+        if self.basis.get("scale") == "latent":                                     # 1.4.0: the truncation check uses the model's amplitude
+            out["amp_median"] = float(self.priors.get("amp_median", 2.0))
+        return out
 
     def noise_priors_list(self, D: int = 2) -> list:
         """The noise priors as the package takes them: one entry per mode (the fluorescence, then the absorbance)."""

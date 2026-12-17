@@ -333,14 +333,15 @@ class Prepared:
                 "adequacy": self.adequacy}
 
 
-def _basis_choice(Y, axes, index, basis: dict, mode: str) -> dict:
-    """The kernel and its length-scales of a mode (``gpchoice.choose``) from the request's ``basis`` (``mode``: ``eem`` | ``abs``)."""
+def _basis_choice(Y, axes, index, basis: dict, mode: str, noise: tuple | None = None) -> dict:
+    """The kernel and its length-scales of a mode (``gpchoice.choose``) from the request's ``basis`` (``mode``: ``eem`` | ``abs``); ``noise`` = the absolute floor and the cv
+    of the measurement error (1.4.0: the latent scale carries it to the log scale)."""
     from . import gpchoice as G
     if mode == "eem":
         kernel, how, given = basis.get("kernel", "auto"), basis.get("lengths", "auto"), [float(basis["em_lengthscale"]), float(basis["ex_lengthscale"])]
     else:
         kernel, how, given = basis.get("abs_kernel", "auto"), basis.get("abs_lengths", "auto"), [float(basis["abs_lengthscale"])]
-    return G.choose(Y, axes, index, kernel=kernel, lengths=given if how == "given" else None, default_lengths=given)
+    return G.choose(Y, axes, index, kernel=kernel, lengths=given if how == "given" else None, default_lengths=given, scale=basis.get("scale", "data"), noise=noise)
 
 
 class TensorBasis:
@@ -393,7 +394,9 @@ class TensorBasis:
         w = np.sqrt(np.maximum(np.asarray(weights, float).reshape(-1), 0.0))
         _, sv, Vt = np.linalg.svd(w[:, None] * F, full_matrices=False)
         self._set(np.maximum(sv, 0.0) ** 2, float(np.sum(w ** 2)))                    # the trace of W^1/2 K W^1/2 is sum w k(0) (the kernels have unit variance)
-        return F @ Vt[: self.n_basis].T
+        full = F @ Vt.T
+        self.reference = full[:, : int(np.sum(sv > self.eigen_tol * sv[0]))] if sv.size and sv[0] > 0 else full   # every function of the pool (1.4.0: the check of the shapes)
+        return full[:, : self.n_basis]
 
     def evaluate(self, index: np.ndarray) -> np.ndarray:
         """The products of the rectangle at the points ``index`` (the leading ``n_basis`` of the pool; before ``on_domain``)."""
@@ -446,7 +449,7 @@ def eem_selection(Y: np.ndarray, em: np.ndarray, ex: np.ndarray, gi: tuple, grid
     with np.errstate(all="ignore"):
         pos = Yf[np.isfinite(Yf) & (Yf > 0)]
     floor = noise[0] * (float(np.median(pos)) if pos.size else 1.0)
-    pick = PT.select_eem(Yf, em, ex, gi, ie, ix, points["eem"], points["eem_share"], floor, noise[1])
+    pick = PT.select_eem(Yf, em, ex, gi, ie, ix, points["eem"], points["eem_share"], floor, noise[1], noise[2] if len(noise) > 2 else None)
     how = {k: pick[k] for k in ("method", "asked", "n_points", "n_total", "share", "spacing", "counts")}
     return {"ke": pick["ke"], "kx": pick["kx"], "ie": ie, "ix": ix, "legacy": False, "how": how, "pick": pick}
 
@@ -463,14 +466,14 @@ def abs_selection(A: np.ndarray, wl: np.ndarray, grid: dict, rng: list, points: 
         how = {"method": "steps", "asked": "steps", "steps": [float(grid["abs_step"])], "n_points": int(k.size), "n_total": int(inside.size),
                "share": k.size / inside.size, "spacing": [PT.spacing(wl[k])], "counts": [int(k.size)]}
         return {"k": k, "inside": inside, "legacy": True, "how": how, "pick": None}
-    pick = PT.select_abs(A, wl, inside, points["abs"], points["abs_share"], noise[0], noise[1])
+    pick = PT.select_abs(A, wl, inside, points["abs"], points["abs_share"], noise[0], noise[1], noise[2] if len(noise) > 2 else None)
     how = {"method": pick["method"], "asked": pick["asked"], "n_points": pick["n_points"], "n_total": pick["n_total"], "share": pick["share"],
            "spacing": [pick["spacing"]], "counts": [pick["n_points"]]}
     return {"k": pick["k"], "inside": inside, "legacy": False, "how": how, "pick": pick}
 
 
 def eem_mode(Y: np.ndarray, em: np.ndarray, ex: np.ndarray, gi: tuple, units: str, grid: dict, basis: dict, kind: str = "gp", em_range=None, ex_range=None,
-             points: dict | None = None, noise: tuple = (0.02, 0.03)) -> tuple[mp.FunctionalData, ModeInfo, np.ndarray]:
+             points: dict | None = None, noise: tuple = (0.02, 0.03, 0.6), amp: float = 2.0) -> tuple[mp.FunctionalData, ModeInfo, np.ndarray]:
     """The EEM mode from the values at the observed pixels ``Y`` ``(N, m)`` of a domain with axes ``em``, ``ex`` and grid indices ``gi`` of its pixels.  Returns the data, its
     description and the samples that have at least 20 % of the points.  ``kind``: the basis (``gp`` | ``tensor``); ``em_range``, ``ex_range``: the part of the axes kept
     (``[lo, hi]`` nm, None = the whole axis); ``points``: how the points are taken (``Config.points``; None or ``steps`` = the spacings of ``grid``, as before 1.3.0);
@@ -503,23 +506,41 @@ def eem_mode(Y: np.ndarray, em: np.ndarray, ex: np.ndarray, gi: tuple, units: st
         c_axes = [em[ie], ex[ix]]
         c_index = np.column_stack([[qe[int(i)] for i in gi[0][allp]], [qx[int(j)] for j in gi[1][allp]]]).astype(int)
         c_data = np.asarray(Y, float)[:, allp]
-    ch = _basis_choice(c_data[has], c_axes, c_index, basis, "eem")
+    sharp = float(noise[2]) if len(noise) > 2 and noise[2] is not None else 0.6
+    with np.errstate(all="ignore"):
+        kept_ = np.abs(data[:, has][np.isfinite(data[:, has])]) if has.any() else np.zeros(0)
+    floor_fit = float(noise[0]) * (float(np.median(kept_)) if kept_.size else 1.0)  # the floor as the package sets it (a share of the median |value| of the points)
+    with np.errstate(all="ignore"):
+        all_ = np.abs(c_data[has][np.isfinite(c_data[has])])
+    floor_all = float(noise[0]) * (float(np.median(all_)) if all_.size else 1.0)    # the same on all the data in the ranges: the kernel does not depend on the points kept
+    ch = _basis_choice(c_data[has], c_axes, c_index, basis, "eem", (floor_all, float(noise[1]), sharp))
+    lat = ch.get("scale") == "latent" and basis.get("n_basis") is None             # 1.4.0: enough functions to resolve the samples too (``gpchoice.resolve_count``)
     ls, kern = ch["lengths"], ch["kernel"]
     if kind == "tensor":
         b = TensorBasis(em[ke], ex[kx], ls, basis["energy"], basis["max_basis"], kernel=kern, n_basis=basis.get("n_basis"))
         B = b.on_domain(index, m.weights)
-        tr, spec = b.truncation, b.spectrum
+        tr, spec, ref = dict(b.truncation), b.spectrum, b.reference
+        if lat:
+            res = G.resolve_count(data.T[has], ref, (floor_fit, float(noise[1]), sharp), int(tr["n"]), int(G.MAX_CHECK))
+            B2, tr = G.raise_count(ref, spec, tr, res, int(basis["max_basis"]))
+            if B2 is not None:
+                b = TensorBasis(em[ke], ex[kx], ls, basis["energy"], basis["max_basis"], kernel=kern, n_basis=int(tr["n"]))
+                B = b.on_domain(index, m.weights)
     else:
         B, tr = G.kl_points([em[ke], ex[kx]], index, m.weights, kern, ls, basis["energy"], int(basis["max_basis"]), basis.get("n_basis"))
-        spec = tr.pop("spectrum")
+        spec, ref = tr.pop("spectrum"), tr.pop("reference")
+        if lat:
+            res = G.resolve_count(data.T[has], ref, (floor_fit, float(noise[1]), sharp), int(tr["n"]), int(G.MAX_CHECK))
+            B2, tr = G.raise_count(ref, spec, tr, res, int(basis["max_basis"]))
+            B = B if B2 is None else B2
     m.set_basis(B)
     how = sel_["how"]
     info = ModeInfo("fluorescence", [em[ke], ex[kx]], index, units, [float(x) for x in ls], int(B.shape[1]), float(tr["captured"]), tr["source"] == "cap",
-                    int(tr["needed"]), kind, dict(ch, truncation=tr, noise=G.noise_check(ch, tr)), spec, how, (c_data[has], c_axes, c_index))
+                    int(tr["needed"]), kind, dict(ch, truncation=tr, noise=G.noise_check(ch, tr, amp)), spec, how, (c_data[has], c_axes, c_index))
     return m, info, has
 
 
-def abs_mode(A: np.ndarray, wl: np.ndarray, grid: dict, basis: dict, rng: list, points: dict | None = None, noise: tuple = (0.00029, 0.0035)
+def abs_mode(A: np.ndarray, wl: np.ndarray, grid: dict, basis: dict, rng: list, points: dict | None = None, noise: tuple = (0.00029, 0.0035, 2.0), amp: float = 2.0
              ) -> tuple[mp.FunctionalData, ModeInfo, np.ndarray]:
     """The absorbance mode from the spectra ``A`` ``(N, n_wl)`` (NaN rows = no spectrum) at the wavelengths ``wl``, in the range ``rng``; ``points`` and ``noise`` as for
     ``eem_mode`` (the floor in absorbance units)."""
@@ -535,14 +556,18 @@ def abs_mode(A: np.ndarray, wl: np.ndarray, grid: dict, basis: dict, rng: list, 
         c_axes, c_index, c_data = [wl[k]], index, data.T
     else:
         c_axes, c_index, c_data = [wl[inside]], np.arange(inside.size)[:, None], np.asarray(A, float)[:, inside]
-    ch = _basis_choice(c_data[has], c_axes, c_index, basis, "abs")
+    ch = _basis_choice(c_data[has], c_axes, c_index, basis, "abs", (float(noise[0]), float(noise[1]), float(noise[2]) if len(noise) > 2 and noise[2] is not None else 2.0))
     ls = [float(x) for x in ch["lengths"]]
     B, tr = G.kl_points([wl[k]], index, m.weights, ch["kernel"], ls, basis.get("energy_abs", basis["energy"]), int(basis["max_basis_abs"]), basis.get("n_basis_abs"))
-    spec = tr.pop("spectrum")
+    spec, ref = tr.pop("spectrum"), tr.pop("reference")
+    if ch.get("scale") == "latent" and basis.get("n_basis_abs") is None:          # 1.4.0: enough functions to resolve the samples too
+        res = G.resolve_count(data.T[has], ref, (float(noise[0]), float(noise[1]), float(noise[2]) if len(noise) > 2 and noise[2] is not None else 2.0), int(tr["n"]), int(G.MAX_CHECK))
+        B2, tr = G.raise_count(ref, spec, tr, res, int(basis["max_basis_abs"]))
+        B = B if B2 is None else B2
     m.set_basis(B)
     how = sel_["how"]
     info = ModeInfo("absorbance", [wl[k]], index, "absorbance", ls, int(B.shape[1]), float(tr["captured"]), tr["source"] == "cap", int(tr["needed"]), "gp",
-                    dict(ch, truncation=tr, noise=G.noise_check(ch, tr)), spec, how, (c_data[has], c_axes, c_index))
+                    dict(ch, truncation=tr, noise=G.noise_check(ch, tr, amp)), spec, how, (c_data[has], c_axes, c_index))
     return m, info, has
 
 

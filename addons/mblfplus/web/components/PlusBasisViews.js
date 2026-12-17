@@ -1,7 +1,8 @@
 // What the page draws to judge the basis chosen for a measurement (1.2.0), under "What the data chose", one view at a time:
 //   Kernels        the log-likelihood of every candidate kernel against the best (POST /check `modes[].choice.candidates`);
 //   Semivariogram  the empirical semivariogram of the samples along every axis, with the curve of every candidate's fitted process (POST /basis-preview `views`);
-//   Draws          draws of the fitted process in the chosen basis next to real samples;
+//   Draws          draws of the fitted process in the chosen basis next to real samples (1.4.0, on the latent scale: prior class shapes, exp(amp Bl z) with unit area,
+//                  next to samples divided by their area);
 //   Truncation     the share of the prior variance left out against the number of functions, with the rule's threshold, the noise level and the number used;
 //   Residuals      every sample's residual in the basis against the noise.
 // Everything is recomputed from the settings, so an override (kernel, length-scales, share or number of functions) redraws the views.
@@ -36,6 +37,7 @@ export const PlusBasisViews = {
     const unit = computed(() => (props.name === 'absorbance' ? 'absorbance' : 'fluorescence'));
     const where = computed(() => (props.name === 'absorbance' ? 'absorbance' : 'EEM'));
     const chosenK = computed(() => props.ch.kernel);
+    const lat = computed(() => props.ch.scale === 'latent');
 
     // ------------------------------------------------------------ kernels
     const cands = computed(() => (props.ch.candidates || []).slice().sort((a, b) => b.loglik - a.loglik));
@@ -64,7 +66,7 @@ export const PlusBasisViews = {
             hovertemplate: `%{x:.0f} nm: %{y:.3g}<extra>${SHORT[c.kernel] || c.kernel}</extra>` });
         });
         return { axis: s.axis, traces, layout: { height: 340, margin: { l: 70, r: 10, t: 6, b: 46 }, showlegend: true, legend: { orientation: 'h', y: -0.3, yanchor: 'top' },
-          xaxis: { title: { text: `Distance along the ${AXIS[s.axis] || s.axis} (nm)` }, rangemode: 'tozero' }, yaxis: { title: { text: 'Semivariance' }, rangemode: 'tozero', exponentformat: 'power' } } };
+          xaxis: { title: { text: `Distance along the ${AXIS[s.axis] || s.axis} (nm)` }, rangemode: 'tozero' }, yaxis: { title: { text: lat.value ? 'Semivariance of the log-shapes' : 'Semivariance' }, rangemode: 'tozero', exponentformat: 'power' } } };
       });
     });
 
@@ -75,10 +77,11 @@ export const PlusBasisViews = {
       if (!v.value || two.value) return [];
       const t = tokens(), x = arr(mode.value.axes[0]), out = [];
       v.value.samples.forEach((y, i) => out.push({ type: 'scatter', mode: 'lines+markers', x, y: arr(y), name: `sample ${v.value.sample_ids[i]}`, line: { color: t.text, width: 1.8 }, marker: { size: 4 }, opacity: 0.55 + 0.15 * i }));
-      v.value.draws.forEach((y, i) => out.push({ type: 'scatter', mode: 'lines', x, y: arr(y), name: `draw ${i + 1}`, line: { color: t.series[i % t.series.length], width: 1.8, dash: 'dash' } }));
+      v.value.draws.forEach((y, i) => out.push({ type: 'scatter', mode: 'lines', x, y: arr(y), name: lat.value ? `class shape ${i + 1}` : `draw ${i + 1}`, line: { color: t.series[i % t.series.length], width: 1.8, dash: 'dash' } }));
       return out;
     });
-    const drawLayout = { height: 330, showlegend: true, margin: { l: 66, r: 10, t: 6, b: 46 }, legend: { orientation: 'h', y: -0.3, yanchor: 'top' }, xaxis: { title: { text: 'Wavelength (nm)' } }, yaxis: { title: { text: 'Absorbance' }, zeroline: true } };
+    const drawLayout = computed(() => ({ height: 330, showlegend: true, margin: { l: 66, r: 10, t: 6, b: 46 }, legend: { orientation: 'h', y: -0.3, yanchor: 'top' }, xaxis: { title: { text: 'Wavelength (nm)' } },
+      yaxis: { title: { text: lat.value ? 'Shape (unit area)' : 'Absorbance' }, zeroline: true, rangemode: lat.value ? 'tozero' : 'normal' } }));
 
     // ------------------------------------------------------------ truncation
     const truncTraces = computed(() => {
@@ -122,45 +125,47 @@ export const PlusBasisViews = {
         xaxis: { title: { text: 'Sample' }, type: 'category', automargin: true }, yaxis: { title: { text: R && R.ratio ? 'Residual / noise' : 'RMS residual' }, rangemode: 'tozero' } };
     });
     const nBad = computed(() => (resid.value && resid.value.ratio ? resid.value.ratio.filter((q) => q !== null && q > 1.5).length : 0));
-    return { view, VIEWS, v, two, where, unit, cands, kernelTraces, kernelLayout, vgCharts, pics, drawTraces, drawLayout, truncTraces, truncLayout, residTraces, residLayout, resid, nBad, mode, num, pct, SHORT };
+    return { view, VIEWS, v, two, lat, where, unit, cands, kernelTraces, kernelLayout, vgCharts, pics, drawTraces, drawLayout, truncTraces, truncLayout, residTraces, residLayout, resid, nBad, mode, num, pct, SHORT };
   },
   template: `
   <div class="col gap-8" :data-mblfplus-views="name">
     <Seg small v-model="view" :options="VIEWS" style="flex-wrap:wrap" :data-mblfplus-view-pick="name"/>
     <template v-if="view === 'kernels'">
       <p class="muted small" v-if="cands.length < 2">Only the {{ SHORT[ch.kernel] || ch.kernel }} kernel was fitted ({{ ch.kernel_source === 'given' ? 'it is given' : 'too few samples to compare kernels' }}): choose <i>Chosen from the data</i> to compare the four.</p>
-      <ChartCard v-else :title="'How well each kernel fits the ' + where" help="Every candidate kernel with its length-scales, amplitude and noise fitted to the samples by maximum likelihood; the bar is how far its log-likelihood falls below the best (0). Every candidate has the same number of parameters, so a difference of a few units is small and tens are large. The kernel used is the one at 0 (\'the best\'), unless the kernel is given." :data="kernelTraces" :filename="'mblfplus-kernels-' + name" flat>
+      <ChartCard v-else :title="'How well each kernel fits the ' + where" :help="(lat ? 'Every candidate kernel with its length-scales, amplitude and noise fitted by maximum likelihood to the log-shapes of the samples (the logarithm of every sample, up to its size, with the measurement error carried through the logarithm);' : 'Every candidate kernel with its length-scales, amplitude and noise fitted to the samples by maximum likelihood;') + \' the bar is how far its log-likelihood falls below the best (0). Every candidate has the same number of parameters, so a difference of a few units is small and tens are large. The kernel used is the one at 0 (the best), unless the kernel is given.'" :data="kernelTraces" :filename="'mblfplus-kernels-' + name" flat>
         <PlotlyChart :data="kernelTraces" :layout="kernelLayout" :height="kernelLayout.height" :data-mblfplus-view="name + ':kernels'"/></ChartCard>
     </template>
     <p class="muted small" v-else-if="!v">Drawing the views …</p>
     <template v-else-if="view === 'variogram'">
-      <p class="fp-note">Half the mean squared difference between the values of a sample at two points, against their distance (dots: your samples). The curves are what each kernel, with its fitted length-scales, amplitude and noise, expects: the curve that follows the dots best describes the data. The height where a curve starts is the noise; where it levels off, the size of the curves; how fast it rises, the length-scale.</p>
+      <p class="fp-note" v-if="lat">Half the mean squared difference between the logarithms of a sample at two points, against their distance (dots: your samples, on the scale the model's classes vary on; a sample's size drops out of the differences). The curves are what each kernel, with its fitted length-scales, amplitude and noise, expects on that scale: the curve that follows the dots best describes the log-shapes. The height where a curve starts is the noise (with the measurement error carried through the logarithm); where it levels off, the size of the log-shapes; how fast it rises, the length-scale.</p>
+      <p class="fp-note" v-else>Half the mean squared difference between the values of a sample at two points, against their distance (dots: your samples). The curves are what each kernel, with its fitted length-scales, amplitude and noise, expects: the curve that follows the dots best describes the data. The height where a curve starts is the noise; where it levels off, the size of the curves; how fast it rises, the length-scale.</p>
       <ChartCard v-for="g in vgCharts" :key="g.axis" :title="'Semivariogram along the ' + g.axis" :data="g.traces" :filename="'mblfplus-semivariogram-' + name + '-' + g.axis" flat>
         <PlotlyChart :data="g.traces" :layout="g.layout" :height="340" :data-mblfplus-view="name + ':variogram'"/></ChartCard>
     </template>
     <template v-else-if="view === 'draws'">
-      <p class="fp-note">Draws of the Gaussian process with the kernel, length-scales and amplitude fitted, in the basis the model will use ({{ v.n }} functions), next to real samples (the smallest, a middle one and the largest). The draws should be about as smooth or as rough as the samples; they vary around zero because the process has no mean, and every class is the exponential of such a sum with its own weights.</p>
+      <p class="fp-note" v-if="lat">Shapes of classes drawn from the model's prior, with the kernel and length-scales chosen and the amplitude from its prior (median {{ num(v.amp || 2, 3) }}), in the basis the model will use ({{ v.n }} functions): the exponential of a sum of the functions, divided by its area, as the model builds every class. Next to them, real samples (the smallest, a middle one and the largest) divided by their area. The shapes are never negative; they should be about as smooth as the samples, and a sample, a mixture of classes, is broader than one class.</p>
+      <p class="fp-note" v-else>Draws of the Gaussian process with the kernel, length-scales and amplitude fitted, in the basis the model will use ({{ v.n }} functions), next to real samples (the smallest, a middle one and the largest). The draws should be about as smooth or as rough as the samples; they vary around zero because the process has no mean, and every class is the exponential of such a sum with its own weights.</p>
       <template v-if="pics">
         <div class="xs muted">Samples</div>
         <div class="mblfplus-parts" :data-mblfplus-view="name + ':draws'">
           <div v-for="x in pics.samples" :key="'s' + x.id"><div class="xs"><b>{{ x.id }}</b></div><EEMView :ex="mode.axes[1]" :em="mode.axes[0]" :z="x.z" compact :height="170" marginals="none"/></div>
         </div>
-        <div class="xs muted">Draws of the process</div>
+        <div class="xs muted">{{ lat ? 'Class shapes drawn from the prior' : 'Draws of the process' }}</div>
         <div class="mblfplus-parts">
-          <div v-for="x in pics.draws" :key="'d' + x.i"><div class="xs"><b>Draw {{ x.i }}</b></div><EEMView :ex="mode.axes[1]" :em="mode.axes[0]" :z="x.z" kind="diverging" compact :height="170" marginals="none"/></div>
+          <div v-for="x in pics.draws" :key="'d' + x.i"><div class="xs"><b>Draw {{ x.i }}</b></div><EEMView :ex="mode.axes[1]" :em="mode.axes[0]" :z="x.z" :kind="lat ? undefined : 'diverging'" compact :height="170" marginals="none"/></div>
         </div>
       </template>
-      <ChartCard v-else title="Draws of the process next to real samples" :data="drawTraces" :filename="'mblfplus-draws-' + name" flat>
+      <ChartCard v-else :title="lat ? 'Class shapes from the prior next to real samples' : 'Draws of the process next to real samples'" :data="drawTraces" :filename="'mblfplus-draws-' + name" flat>
         <PlotlyChart :data="drawTraces" :layout="drawLayout" :height="330" :data-mblfplus-view="name + ':draws'"/></ChartCard>
     </template>
     <template v-else-if="view === 'truncation'">
-      <p class="fp-note" v-if="v.cumulative">The share of the prior variance that the first functions leave out (the expected relative error of cutting the basis there). The dashed line is the share you allow (delta), the dotted line the noise level: below it, what the basis leaves out is smaller than the noise the data show. The diamond is the basis used.</p>
+      <p class="fp-note" v-if="v.cumulative">The share of the prior variance {{ lat ? 'of the log-shapes ' : '' }}that the first functions leave out (the expected relative error of cutting the basis there{{ lat ? ', on the log scale' : '' }}). The dashed line is the share you allow (delta), the dotted line the noise level: below it, what the basis leaves out is smaller than the noise the data show. The diamond is the basis used.</p>
       <ChartCard v-if="v.cumulative" :title="'Share left out by the first functions of the ' + where" :data="truncTraces" :filename="'mblfplus-truncation-' + name" flat>
         <PlotlyChart :data="truncTraces" :layout="truncLayout" :height="300" :data-mblfplus-view="name + ':truncation'"/></ChartCard>
       <p class="muted small" v-else>This model has no spectrum to show.</p>
     </template>
     <template v-else-if="view === 'residuals'">
-      <p class="fp-note">How much of every sample the basis cannot represent: the root mean square of what is left after the best combination of the {{ v.n }} functions, divided by the noise the kernel fit found (about 1 when the basis resolves the sample; the dotted line). <span v-if="nBad">{{ nBad }} sample{{ nBad === 1 ? '' : 's' }} above 1.5 (orange): the basis is too smooth or too small for them.</span></p>
+      <p class="fp-note">How much of every sample the basis cannot represent: the root mean square of what is left after the best combination of the {{ v.n }} functions, divided by {{ lat ? 'the measurement error the model expects at the fitted values (the observation is linear in the basis, so this check stays on the scale of the data)' : 'the noise the kernel fit found' }} (about 1 when the basis resolves the sample; the dotted line). <span v-if="nBad">{{ nBad }} sample{{ nBad === 1 ? '' : 's' }} above 1.5 (orange): the basis is too smooth or too small for them.</span></p>
       <ChartCard :title="'Residual of every sample in the ' + where + ' basis'" :data="residTraces" :filename="'mblfplus-residuals-' + name" flat>
         <PlotlyChart :data="residTraces" :layout="residLayout" :height="280" :data-mblfplus-view="name + ':residuals'"/></ChartCard>
     </template>

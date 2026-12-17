@@ -62,7 +62,7 @@ def build(p, cfg: Config, progress=None) -> D.Prepared:
     say(0.2, "Basis of the EEM")
     noise = cfg.point_noise()
     m1, i1, has1 = D.eem_mode(Y, dom.axes[0], dom.axes[1], dom.grid_index(), str(fv.units or ""), cfg.grid, cfg.basis, cfg.eem_basis, cfg.em_range, cfg.ex_range,
-                              cfg.points, noise["eem"])
+                              cfg.points, noise["eem"], float(cfg.priors.get("amp_median", 2.0)))
     modes, infos, keep = [m1], [i1], has1.copy()
     dropped += [(s, "less than 20 % of the EEM points measured") for s, h in zip(ids, has1) if not h]
     if cfg.absorbance:
@@ -76,7 +76,7 @@ def build(p, cfg: Config, progress=None) -> D.Prepared:
                 A[k, gi] = av.Y[apos[s]]
         rng = cfg.abs_range or [float(np.min(i1.axes[1])), float(np.max(i1.axes[1]))]
         say(0.6, "Basis of the absorbance")
-        m2, i2, has2 = D.abs_mode(A, wl, cfg.grid, cfg.basis, rng, cfg.points, noise["abs"])
+        m2, i2, has2 = D.abs_mode(A, wl, cfg.grid, cfg.basis, rng, cfg.points, noise["abs"], float(cfg.priors.get("amp_median", 2.0)))
         modes.append(m2)
         infos.append(i2)
         if cfg.partial:                                           # (review item 17) a sample without a spectrum stays, with its absorbance missing: scored from its EEM alone
@@ -217,7 +217,7 @@ def _views(m, info, ids: list, two: bool) -> dict:
     if not (info.choice or {}).get("kernel"):
         return {}
     Y = (np.asarray(m.data, float) * float(m.scale)).T                                    # the samples in their units (the model divides them by one number)
-    v = G.views(Y, np.asarray(m.basis, float), info.axes, info.index, info.choice, info.spectrum, list(ids), vg_data=info.choice_data)
+    v = G.views(Y, np.asarray(m.basis, float), info.axes, info.index, info.choice, info.spectrum, list(ids), vg_data=info.choice_data, weights=np.asarray(m.weights, float))
     shape = (lambda x: _img(info.embed(x))) if two else (lambda x: info.embed(x).astype(float))
     v["draws"] = [shape(x) for x in v["draws"]]
     v["samples"] = [shape(x) for x in v["samples"]]

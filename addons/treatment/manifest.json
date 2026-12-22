@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "id": "treatment",
+  "name": "Treatment: removals and dose series",
+  "version": "1.0.0",
+  "summary": "Two pages for treatment studies: the removal of every read-out (peaks, regions, PARAFAC components, absorbance) across a step, from paired samples, with what each peak is made of; and dose series of activated carbon, with the dose for a stated removal and, if you ask for it, an apparent isotherm. Optional and experimental.",
+  "description": "Adds the pages Removals and Dose series to the experimental methods. Removals pairs the samples before and after a step by a variable of the project (a date, a campaign, a plant) and gives the removal of peaks, regions, PARAFAC components, absorbance and any numeric variable, with the mean over the pairs and its interval. With a PARAFAC model it also says what each peak or region is made of, how far the difference between two peaks is damped by that, and where it points the other way. Dose series takes bottles of one water at several carbon doses and draws the fraction that remains of every read-out against the dose, with a fitted curve, its band, and the dose that reaches the removal you state with its interval. The apparent Freundlich isotherm can be added: it is fitted through the mass balance against the dose, next to the usual log-log line, with its dose and removal ranges and the warnings about how it is usually read. Both pages are optional and experimental.",
+  "requires_fluoviz": ">=1.3.2,<2",
+  "requires_addons": {"common": ">=1.0.0,<2"},
+  "platforms": ["linux-64", "linux-aarch64", "osx-64", "osx-arm64", "win-64"],
+  "python_package": "fluoviz_addon_treatment",
+  "entry": "fluoviz_addon_treatment:register",
+  "conda": {"all": []},
+  "extra_download_mb": 0,
+  "libraries_in_server": true,
+  "license": "MIT",
+  "provides": {
+    "nav": [
+      {"group": "Experimental methods", "id": "removals", "path": "/removals", "label": "Removals", "badge": "add-on", "icon": "filter",
+       "title": "Removals (add-on)", "page": "web/page.js", "needsData": true},
+      {"group": "Experimental methods", "id": "doses", "path": "/doses", "label": "Dose series", "badge": "add-on", "icon": "chart-line",
+       "title": "Dose series (add-on)", "page": "web/page.js", "needsData": true}
+    ],
+    "help_tabs": [{"key": "treatment", "label": "Treatment", "module": "web/help.js"}],
+    "result_kinds": [{"kind": "treatment-removals", "noun": "removal table", "saveable": false},
+                     {"kind": "treatment-doses", "noun": "dose series", "saveable": false}],
+    "saved_kinds": []
+  },
+  "homepage": "https://github.com/Addicted2BayesianEpistemology/fluoviz-addons"
+}

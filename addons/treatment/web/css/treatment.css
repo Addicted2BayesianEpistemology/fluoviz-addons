@@ -1,0 +1,18 @@
+/* The pages Removals and Dose series (add-on). Colours only from FluoViz tokens; works at 600 px. */
+.tr-page { display: flex; flex-direction: column; gap: 16px; }
+.tr-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 16px; align-items: start; }
+@media (max-width: 1000px) { .tr-two { grid-template-columns: minmax(0, 1fr); } }
+.tr-group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tr-group .tr-lab { width: 92px; font-size: 13px; color: var(--text-2); }
+.tr-page .chip { cursor: pointer; }
+.tr-page .chip:disabled { opacity: .4; cursor: not-allowed; }
+.tr-page .chip.on { background: var(--accent-weak); border-color: var(--accent); color: var(--text); font-weight: 700; }
+.tr-limits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 13.5px; line-height: 1.5; max-width: 980px; }
+.tr-limits li { display: flex; gap: 8px; align-items: flex-start; }
+.tr-limits li .icon { flex: none; margin-top: 3px; color: var(--text-3); }
+.tr-limits li.warning .icon, .tr-warn, .tr-mixed { color: var(--st-warning-ink, var(--text)); }
+.tr-mixed { font-weight: 700; }
+.tr-rev td { background: color-mix(in srgb, var(--st-warning, var(--accent)) 10%, transparent); }
+.tr-series { margin: 0; padding-left: 18px; }
+.tr-page td.tr-wrap, .tr-page th.tr-wrap { white-space: normal; min-width: 110px; }
+.tr-stands .select { min-width: 190px; }
